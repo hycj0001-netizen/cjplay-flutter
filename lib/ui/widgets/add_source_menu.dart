@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:file_selector/file_selector.dart';
@@ -118,25 +119,56 @@ void _run(BuildContext context, AddSourceAction action) {
 // Imports
 // ---------------------------------------------------------------------------
 
+/// [cjplay fork] 导入失败时的可见提示。旧代码没有 try/catch：读取/落盘失败会变成
+/// 未捕获异步异常，用户看到的只是“选了文件后没任何反应”，也没有提示。
+void _showImportError(BuildContext context, Object error) {
+  debugPrint('cjplay import failed: $error');
+  if (!context.mounted) return;
+  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+    SnackBar(
+      content: Text('导入失败：$error'),
+      duration: const Duration(seconds: 8),
+    ),
+  );
+}
+
 Future<void> _importFiles(BuildContext context) async {
   const group = XTypeGroup(label: '源文件', extensions: importableExtensions);
-  final files = await openFiles(acceptedTypeGroups: [group]);
-  if (files.isEmpty || !context.mounted) return;
-  final outcome = await importPaths(files.map((file) => file.path));
-  if (!context.mounted) return;
-  await _finishImport(context, outcome);
+  try {
+    final files = await openFiles(acceptedTypeGroups: [group]);
+    if (files.isEmpty || !context.mounted) return;
+    final outcome = await importPaths(files.map((file) => file.path));
+    if (!context.mounted) return;
+    await _finishImport(context, outcome);
+  } on Object catch (error) {
+    if (context.mounted) _showImportError(context, error);
+  }
 }
 
 Future<void> _importLiveFiles(BuildContext context) async {
   const group = XTypeGroup(label: '直播列表', extensions: ['m3u', 'm3u8', 'txt']);
-  final files = await openFiles(acceptedTypeGroups: [group]);
-  if (files.isEmpty || !context.mounted) return;
-  final outcome = await importPaths(files.map((file) => file.path));
-  if (!context.mounted) return;
-  await _finishImport(context, outcome);
+  try {
+    final files = await openFiles(acceptedTypeGroups: [group]);
+    if (files.isEmpty || !context.mounted) return;
+    final outcome = await importPaths(files.map((file) => file.path));
+    if (!context.mounted) return;
+    await _finishImport(context, outcome);
+  } on Object catch (error) {
+    if (context.mounted) _showImportError(context, error);
+  }
 }
 
 Future<void> _importFolder(BuildContext context) async {
+  if (Platform.isIOS) {
+    // file_selector_ios 未实现 getDirectoryPath（会抛 UnimplementedError）。
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(
+        content: Text('iOS 不支持选文件夹：请用「导入文件」多选 .py/.js，或「从 ZIP 本地包导入」'),
+        duration: Duration(seconds: 6),
+      ),
+    );
+    return;
+  }
   final dir = await getDirectoryPath(confirmButtonText: '导入这个文件夹');
   if (dir == null || !context.mounted) return;
   final outcome = await importDirectory(dir);
@@ -146,9 +178,13 @@ Future<void> _importFolder(BuildContext context) async {
 
 Future<void> _importZip(BuildContext context) async {
   const group = XTypeGroup(label: 'ZIP 本地包', extensions: ['zip']);
-  final file = await openFile(acceptedTypeGroups: [group]);
-  if (file == null || !context.mounted) return;
-  await importZipPath(context, file.path);
+  try {
+    final file = await openFile(acceptedTypeGroups: [group]);
+    if (file == null || !context.mounted) return;
+    await importZipPath(context, file.path);
+  } on Object catch (error) {
+    if (context.mounted) _showImportError(context, error);
+  }
 }
 
 /// 导入一个已在本地的 ZIP 包：列出配置让用户勾选、导入、切到第一份并提示。
@@ -219,9 +255,20 @@ Future<void> _finishImport(BuildContext context, ImportOutcome outcome) async {
         ) ??
         '';
   }
+  final addedIds = <String>[];
   for (final source in outcome.sources) {
     final id = await store.addSource(source);
+    addedIds.add(id);
     if (group.isNotEmpty) await store.setSourceGroup(id, group);
+  }
+  // [cjplay fork] 只导入了一个源时自动设为当前资源，让首页直接加载/显示它，
+  // 不再停在添加面板里看起来“没反应”。
+  if (addedIds.length == 1) {
+    try {
+      await store.selectSource(addedIds.first);
+    } on Object catch (error) {
+      debugPrint('cjplay selectSource failed: $error');
+    }
   }
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(

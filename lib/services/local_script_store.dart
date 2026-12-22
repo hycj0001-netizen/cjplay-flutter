@@ -22,18 +22,29 @@ String _trimTrailingSlash(String path) {
 /// py/js 本地副本、cat bundle 和上面那批用户数据都收敛到这里；[appDataRoot]
 /// 是它的字符串视图，供运行时拼接路径用。两套定义漂移正是上次 py 源丢失的
 /// 根因，这里只留一份。
-Directory appDataDirectory() => Directory(
-      resolveDataDirectory(
-        isAndroid: Platform.isAndroid,
-        isWindows: Platform.isWindows,
-        currentDirectory: Directory.current.path,
-        appData: Platform.environment['APPDATA'],
-        xdgConfigHome: Platform.environment['XDG_CONFIG_HOME'],
-        home: Platform.environment['HOME'],
-        systemTemp: Directory.systemTemp.path,
-        separator: Platform.pathSeparator,
-      ),
-    );
+Directory appDataDirectory() {
+  // [cjplay fork] iOS：沙盒内固定写到 <container>/Library/Application Support/lai_cui_ba。
+  // iOS 的 HOME 环境变量不保证存在（为空时旧逻辑会落到只读 bundle / `/.config`），
+  // 导入本地 .py 的第一步 stageLocalScript 写副本就会抛 PathAccessException。
+  // Directory.systemTemp 在 iOS 恒为 <container>/tmp，取其父目录即可拿到可写容器根。
+  if (Platform.isIOS) {
+    final base = Directory.systemTemp.parent.path;
+    return Directory('$base${Platform.pathSeparator}Library'
+        '${Platform.pathSeparator}Application Support${Platform.pathSeparator}lai_cui_ba');
+  }
+  return Directory(
+    resolveDataDirectory(
+      isAndroid: Platform.isAndroid,
+      isWindows: Platform.isWindows,
+      currentDirectory: Directory.current.path,
+      appData: Platform.environment['APPDATA'],
+      xdgConfigHome: Platform.environment['XDG_CONFIG_HOME'],
+      home: Platform.environment['HOME'],
+      systemTemp: Directory.systemTemp.path,
+      separator: Platform.pathSeparator,
+    ),
+  );
+}
 
 /// Android 上应用私有 `files` 目录：`appDataDirectory` 与启动自检的**唯一**来源。
 ///
