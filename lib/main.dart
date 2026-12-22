@@ -52,6 +52,41 @@ Future<void> applyStatusBarPreference(bool hide) async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // iOS 诊断：Widget 构建期异常时在屏上显示原因（默认 release 是灰屏），
+  // 避免“卡在启动图/灰屏却看不到任何信息”。
+  if (detectLcbPlatform() == LcbPlatform.ios) {
+    ErrorWidget.builder = (details) => Directionality(
+          textDirection: TextDirection.ltr,
+          child: ColoredBox(
+            color: const Color(0xFFFFF4F4),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(12),
+              child: Text(
+                'cjplay UI 错误\n${details.exceptionAsString()}',
+                style: const TextStyle(color: Color(0xFFB00020), fontSize: 12),
+              ),
+            ),
+          ),
+        );
+  }
+  try {
+    await _bootstrap();
+  } catch (error, stack) {
+    debugPrint('cjplay: boot failed: $error\n$stack');
+    // 初始化失败也要把原因画到屏上，而不是停在 LaunchScreen。
+    try {
+      runApp(BootFailureApp(
+        error: '$error',
+        stack: stack.toString().split('\n').take(20).join('\n'),
+      ));
+    } catch (fallbackError) {
+      debugPrint('cjplay: BootFailureApp failed: $fallbackError');
+    }
+  }
+}
+
+Future<void> _bootstrap() async {
+  WidgetsFlutterBinding.ensureInitialized();
   // window_manager is desktop-only; calling it on Android/iOS throws
   // MissingPluginException before the first frame. Only the desktop platforms
   // that actually register its MethodChannel may initialise it
@@ -220,7 +255,7 @@ Future<void> main() async {
     windowButtonVisibility: false,
   );
 
-  if (!Platform.isAndroid) {
+  if (detectLcbPlatform().windowManagement) {
     await windowManager.waitUntilReadyToShow(options, () async {
       await windowManager.show();
       await windowManager.focus();
@@ -300,7 +335,7 @@ class _LcbAppState extends State<LcbApp> with WidgetsBindingObserver {
     _updateTimer = Timer(const Duration(seconds: 2), _startupUpdateCheck);
     // TVBox 兼容环境按「自动启动」偏好静默拉起。比更新检查再晚一点，
     // 让首帧与设置页先就绪；仅桌面端（Android 原生支持 TVBox，不走环境）。
-    if (!Platform.isAndroid) {
+    if (detectLcbPlatform().windowManagement) {
       _tvboxAutostartTimer = Timer(
         const Duration(seconds: 4),
         _startupTvBoxAutostart,
@@ -430,6 +465,44 @@ class _LcbAppState extends State<LcbApp> with WidgetsBindingObserver {
         builder: (context, child) =>
             ExcludeSemantics(child: child ?? const SizedBox.shrink()),
         home: const Shell(),
+      ),
+    );
+  }
+}
+
+/// cjplay 启动诊断壳：初始化抛错时显示异常与堆栈（iOS 首次移植排查用）。
+class BootFailureApp extends StatelessWidget {
+  const BootFailureApp({super.key, required this.error, required this.stack});
+
+  final String error;
+  final String stack;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      home: Scaffold(
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'cjplay 启动失败',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                SelectableText(error, style: const TextStyle(fontSize: 14)),
+                const SizedBox(height: 12),
+                SelectableText(
+                  stack,
+                  style: const TextStyle(fontSize: 11, color: Colors.black54),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
