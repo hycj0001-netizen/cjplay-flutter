@@ -52,6 +52,24 @@ jobs:
           path: ${{ runner.temp }}/build.log
           if-no-files-found: ignore
 
+      - name: Bundle iOS Python runtime (BieCuiLe CPython 3.13 + py_host)
+        run: |
+          set -euo pipefail
+          APP="build/ios/iphoneos/Runner.app"
+          R="ios/vendor/PythonRuntime"
+          test -f "$R/Frameworks/Python.framework/Python"
+          test -d "$R/python.bundle/stdlib"
+          cp -R "$R/python.bundle" "$APP/python.bundle"
+          mkdir -p "$APP/Frameworks"
+          cp -R "$R/Frameworks/"*.framework "$APP/Frameworks/"
+          rm -rf "$APP/pyhost"
+          mkdir -p "$APP/pyhost"
+          cp -R assets/runtime/pyhost/. "$APP/pyhost/"
+          test -f "$APP/pyhost/py_host.py"
+          test -f "$APP/pyhost/cjplay_py_bridge.py"
+          ls "$APP/pyhost" | head -12
+          du -sh "$APP" "$APP/python.bundle" "$APP/Frameworks"
+
       - name: Package unsigned Runner.app as IPA
         if: success()
         run: |

@@ -14,6 +14,7 @@ import 'services/chaquopy_py_host.dart';
 import 'services/config_fetcher.dart';
 import 'services/custom_fonts.dart';
 import 'services/data_locale.dart';
+import 'services/ios_python_runtime.dart';
 import 'services/jar_address.dart';
 import 'services/local_script_store.dart'
     show appDataRoot, dataRootPlacementProblem;
@@ -179,7 +180,8 @@ Future<void> _bootstrap() async {
   // GPL QuickJS / jar runtime in this MIT build).
   final pyPaths = PyRuntimePaths.resolve(executableDir: executableDir);
   final jsAvailable = runtime != null && runtime.jsAvailable;
-  final pyReady = Platform.isAndroid || pyPaths.available;
+  // [cjplay fork] iOS 用进程内 CPython（Dart FFI），无需桌面 python.exe。
+  final pyReady = Platform.isAndroid || Platform.isIOS || pyPaths.available;
   if (pyReady || jsAvailable) {
     store.scripts = ScriptRuntime(
       pythonPath: pyPaths.python,
@@ -190,11 +192,14 @@ Future<void> _bootstrap() async {
       jsDataDir: jsAvailable ? '$dataRoot${sep}jssrc' : null,
       hostFactory: Platform.isAndroid
           ? (kind) => kind == 'py' ? ChaquopyPyHost() : null
-          : (kind) => kind == 'jar' ? tvboxController.host.jarHost() : null,
+          : Platform.isIOS
+              ? (kind) => kind == 'py' ? IosPyHost() : null
+              : (kind) => kind == 'jar' ? tvboxController.host.jarHost() : null,
       // Android's factory only answers `py`; without this, supportsJar reads
       // the non-null factory as "jar works here" and the failure surfaces as
       // a missing runtime after the user has already picked the site.
-      jarAvailable: !Platform.isAndroid,
+      // jar 站点需要 TVBox 兼容环境（桌面模拟器）/Android 原生——iOS 没有。
+      jarAvailable: !Platform.isAndroid && !Platform.isIOS,
       // Resolve the current `spider` from the subscription at use time: the
       // stored snapshot is taken at import/check and goes stale when the
       // author moves the jar. Both platforms share this one resolver. The

@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import '../models/models.dart';
 import 'jar_address.dart';
 import 'js_host.dart';
+import 'ios_python_runtime.dart';
 import 'local_proxy.dart';
 import 'network_settings.dart';
 import 'py_host.dart';
@@ -559,6 +560,11 @@ class ScriptRuntime implements ScriptSources {
     // A jar host can only come from the injected factory (the TVBox compat
     // guest's RPC); there is no local DexClassLoader fallback.
     if (kind == 'jar') return null;
+    if (Platform.isIOS) {
+      // [cjplay fork] iOS 没有子进程：Python 走进程内 CPython（Dart FFI 加载
+      // BieCuiLe 的 3.13 运行时）；Node（.js 站点）宿主尚未接入，返回 null。
+      return kind == 'py' ? IosPyHost() : null;
+    }
     if (kind == 'js') {
       final node = nodePath;
       final script = jsHostScript;
