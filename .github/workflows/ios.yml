@@ -67,6 +67,13 @@ jobs:
           cp -R assets/runtime/pyhost/. "$APP/pyhost/"
           test -f "$APP/pyhost/py_host.py"
           test -f "$APP/pyhost/cjplay_py_bridge.py"
+          test -f "$APP/python.bundle/stdlib/encodings/__init__.pyc"
+          test -f "$APP/python.bundle/site-packages/_cffi_backend.fwork"
+          pyc_count=$(find "$APP/python.bundle" -name '*.pyc' | wc -l | tr -d ' ')
+          fwork_count=$(find "$APP/python.bundle" -name '*.fwork' | wc -l | tr -d ' ')
+          echo "python.bundle: pyc=$pyc_count fwork=$fwork_count"
+          test "$pyc_count" -ge 1000
+          test "$fwork_count" -eq 106
           ls "$APP/pyhost" | head -12
           du -sh "$APP" "$APP/python.bundle" "$APP/Frameworks"
 

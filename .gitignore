@@ -58,3 +58,8 @@ test/fixtures/**/data/
 # tool/sync_runtime.sh 从本机 Node 18 / Python 3.11 安装组装；宿主脚本
 # assets/runtime/{node,pyhost}/ 才是本仓库的代码。
 assets/runtime/python/
+
+# [cjplay fork] iOS 进程内 CPython 运行时：BieCuiLe serious_python 的 stdlib 是无源码
+# 的 .pyc（sourceless），这些 pyc 是随包运行必需资产，不能按普通 Python 构建缓存忽略。
+# 106 个扩展 .fwork 标记已在 ios/vendor/PythonRuntime 中跟踪，这里放行全部 vendored 文件。
+!ios/vendor/PythonRuntime/**
