@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import '../models/models.dart';
 import 'jar_address.dart';
 import 'js_host.dart';
+import 'ios_node_runtime.dart';
 import 'ios_python_runtime.dart';
 import 'local_proxy.dart';
 import 'network_settings.dart';
@@ -213,7 +214,10 @@ class ScriptRuntime implements ScriptSources {
   /// Whether a `.js` site can run at all: the synced Node binary,
   /// js_site_host.js and a writable js data directory are all required.
   bool get supportsJs =>
-      nodePath != null && jsHostScript != null && jsDataDir != null;
+      (nodePath != null && jsHostScript != null && jsDataDir != null) ||
+      // [cjplay fork] iOS：宿主是内嵌 NodeMobile + Runner.app/nodehost 桥，
+      // 没有桌面 node.exe / js_site_host.js 路径；只要求 jsDataDir 已给。
+      (Platform.isIOS && jsDataDir != null);
 
   /// True when a `csp_*` jar site can run.
   ///
@@ -562,8 +566,13 @@ class ScriptRuntime implements ScriptSources {
     if (kind == 'jar') return null;
     if (Platform.isIOS) {
       // [cjplay fork] iOS 没有子进程：Python 走进程内 CPython（Dart FFI 加载
-      // BieCuiLe 的 3.13 运行时）；Node（.js 站点）宿主尚未接入，返回 null。
-      return kind == 'py' ? IosPyHost() : null;
+      // BieCuiLe 的 3.13 运行时）；js 走进程内 NodeMobile 18 + nodehost 桥。
+      if (kind == 'py') return IosPyHost();
+      if (kind == 'js') {
+        final data = jsDataDir;
+        if (data != null) return IosJsHost(data);
+      }
+      return null;
     }
     if (kind == 'js') {
       final node = nodePath;

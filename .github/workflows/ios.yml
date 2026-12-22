@@ -77,6 +77,27 @@ jobs:
           ls "$APP/pyhost" | head -12
           du -sh "$APP" "$APP/python.bundle" "$APP/Frameworks"
 
+      - name: Bundle iOS Node runtime (NodeMobile 18.20.4 + js_site_host bridge)
+        run: |
+          set -euo pipefail
+          APP="build/ios/iphoneos/Runner.app"
+          R="ios/vendor/NodeRuntime"
+          test -f "$R/NodeMobile.framework/NodeMobile"
+          test -f assets/runtime/node/ios_node_bridge.js
+          test -f assets/runtime/node/js_site_host.js
+          test -f assets/runtime/node/linkedom.js
+          node --check assets/runtime/node/ios_node_bridge.js
+          mkdir -p "$APP/Frameworks"
+          rm -rf "$APP/Frameworks/NodeMobile.framework"
+          cp -R "$R/NodeMobile.framework" "$APP/Frameworks/NodeMobile.framework"
+          rm -rf "$APP/nodehost"
+          mkdir -p "$APP/nodehost"
+          cp assets/runtime/node/ios_node_bridge.js assets/runtime/node/js_site_host.js assets/runtime/node/linkedom.js "$APP/nodehost/"
+          test -f "$APP/Frameworks/NodeMobile.framework/NodeMobile"
+          test -f "$APP/nodehost/js_site_host.js"
+          ls "$APP/nodehost"
+          du -sh "$APP/Frameworks/NodeMobile.framework" "$APP/nodehost"
+
       - name: Package unsigned Runner.app as IPA
         if: success()
         run: |

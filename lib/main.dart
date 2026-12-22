@@ -193,7 +193,8 @@ Future<void> _bootstrap() async {
       cacheDir: Directory('$dataRoot${sep}pysrc'),
       nodePath: jsAvailable ? runtime.node : null,
       jsHostScript: jsAvailable ? runtime.jsSiteHost : null,
-      jsDataDir: jsAvailable ? '$dataRoot${sep}jssrc' : null,
+      // [cjplay fork] iOS 的 Node 宿主也常驻进程内（NodeMobile），数据目录照样给。
+      jsDataDir: (jsAvailable || Platform.isIOS) ? '$dataRoot${sep}jssrc' : null,
       hostFactory: Platform.isAndroid
           ? (kind) => kind == 'py' ? ChaquopyPyHost() : null
           : Platform.isIOS
