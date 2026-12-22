@@ -1,0 +1,71 @@
+name: cjplay-flutter iOS
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    name: Build iOS (unsigned, runtime hosts pending)
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      FLUTTER_VERSION: 3.44.9
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+          pod --version || true
+
+      - name: Install Flutter 3.44.9
+        run: |
+          set -euo pipefail
+          curl -fL --retry 2 -o "$RUNNER_TEMP/flutter.zip" https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/flutter_macos_3.44.9-stable.zip
+          unzip -q "$RUNNER_TEMP/flutter.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          git config --global --add safe.directory "$RUNNER_TEMP/flutter"
+          "$RUNNER_TEMP/flutter/bin/flutter" --version
+
+      - name: Pub get
+        run: |
+          set -euo pipefail
+          flutter precache --ios || true
+          flutter pub get
+
+      - name: Build iOS (release, no codesign)
+        run: |
+          set -o pipefail
+          flutter build ios --release --no-codesign 2>&1 | tee "$RUNNER_TEMP/build.log" | tail -n 120
+        continue-on-error: false
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-log
+          path: ${{ runner.temp }}/build.log
+          if-no-files-found: ignore
+
+      - name: Package unsigned Runner.app as IPA
+        if: success()
+        run: |
+          set -euo pipefail
+          APP="build/ios/iphoneos/Runner.app"
+          ls -la "$APP" | head -20
+          rm -rf Payload && mkdir -p Payload
+          cp -R "$APP" Payload/Runner.app
+          zip -qry cjplay-flutter-unsigned.ipa Payload
+          ls -la cjplay-flutter-unsigned.ipa
+
+      - name: Upload unsigned IPA
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cjplay-flutter-unsigned-ipa
+          path: cjplay-flutter-unsigned.ipa

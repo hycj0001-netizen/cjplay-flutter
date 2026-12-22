@@ -1,10 +1,10 @@
 name: lai_cui_ba
-description: "LaiCuiBa - a self-maintained Flutter desktop media client."
+description: "cjplay - Flutter media client, iOS port of LaiCuiBa (MIT) aligned with BieCuiLe 1.2.0 iOS."
 license: MIT
 homepage: https://github.com/zhujinrun/LaiCuiBa
 repository: https://github.com/zhujinrun/LaiCuiBa
 publish_to: 'none'
-version: 0.5.7+33
+version: 1.0.0+100
 
 # Pinned to the toolchain the original app was built with. Hotfixes inside the
 # same minor are allowed; a new minor must be a deliberate, verified upgrade.
