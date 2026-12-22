@@ -14,6 +14,7 @@ import 'services/chaquopy_py_host.dart';
 import 'services/config_fetcher.dart';
 import 'services/custom_fonts.dart';
 import 'services/data_locale.dart';
+import 'services/ios_file_selector.dart';
 import 'services/ios_python_runtime.dart';
 import 'services/jar_address.dart';
 import 'services/local_script_store.dart'
@@ -53,6 +54,9 @@ Future<void> applyStatusBarPreference(bool hide) async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // [cjplay fork] iOS：官方 file_selector_ios 拒绝只带 extensions 的 XTypeGroup，
+  // LaiCuiBa 的导入按钮因此弹不出文件浏览器。换成补 UTI 的包装实现。
+  installCjplayIosFileSelector();
   // iOS 诊断：Widget 构建期异常时在屏上显示原因（默认 release 是灰屏），
   // 避免“卡在启动图/灰屏却看不到任何信息”。
   if (detectLcbPlatform() == LcbPlatform.ios) {

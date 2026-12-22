@@ -21,6 +21,11 @@ dependencies:
   liquid_glass_widgets: ^1.18.0
   shared_preferences: ^2.5.3
   file_selector: ^1.1.0
+  # [cjplay fork] direct deps for the iOS file-selector wrapper
+  # (lib/services/ios_file_selector.dart): file_selector_ios rejects
+  # XTypeGroup entries that only carry `extensions`.
+  file_selector_ios: ^0.5.3+6
+  file_selector_platform_interface: ^2.7.0
   archive: ^4.7.1
   crypto: ^3.0.8
   # [cjplay fork] Dart FFI for the in-process CPython host on iOS
