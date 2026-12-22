@@ -1,0 +1,60 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.buildlog/
+.history
+.svn/
+migrate_working_dir/
+
+# IntelliJ related
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# The .vscode folder contains launch configuration and tasks you configure in
+# VS Code which you may wish to be included in version control, so this line
+# is commented out by default.
+#.vscode/
+
+# FVM. The .fvmrc pin is committed, the local SDK checkout is not.
+.fvm/
+
+# Flutter/Dart/Pub related
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+
+# Symbolication related
+app.*.symbols
+
+# Obfuscation related
+app.*.map.json
+
+# Android Studio will place build artifacts here
+/android/build
+/android/app/debug
+/android/app/profile
+/android/app/release
+
+# Local pixel-probe tooling (screenshots, glyph matchers) stays out of git.
+.probe/
+
+# 猫源宿主会把源的数据库/配置写进 bundle 的 data/ 下；夹具目录里同样会出现，
+# 那是运行时产物，不进 git。
+test/fixtures/**/data/
+
+# 本机运行时二进制：node.exe 被全局 gitignore 的 *.exe 挡掉，CPython 的 portable
+# 副本（stdlib + DLLs + site-packages，约 60MB）也不进 git。它们由
+# tool/sync_runtime.sh 从本机 Node 18 / Python 3.11 安装组装；宿主脚本
+# assets/runtime/{node,pyhost}/ 才是本仓库的代码。
+assets/runtime/python/

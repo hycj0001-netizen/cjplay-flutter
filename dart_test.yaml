@@ -1,0 +1,10 @@
+# 测试标签约定。
+#
+# `live`：实机端到端用例，依赖外部环境（正在跑的 TVBox 宿主、设备、.tmp 下的
+# token/jar）。这类用例不能进默认 `flutter test`，否则本地和 CI 都会因为没有
+# 设备而红。`@Tags(['live'])` 只是给用例打标，必须在这里登记 skip 才会被排除。
+#
+# 主动跑：flutter test --tags live --run-skipped
+tags:
+  live:
+    skip: "需要实机 TVBox 宿主；flutter test --tags live --run-skipped"
