@@ -240,7 +240,18 @@ class ScriptRuntime implements ScriptSources {
     final snapshot = source.spider.trim();
     final resolver = spiderResolver;
     final url = source.url.trim();
-    if (resolver == null || url.isEmpty) return snapshot;
+    // [cjplay fork] 订阅里的 jar 地址可能是相对路径（如 `./spider.jar`）。
+    // 刷新成功时 resolver 会解析成绝对地址；但订阅暂时不可达/未配置
+    // resolver/刷新返回空时，快照仍是相对路径，桌面 JarStager 会以下载失败
+    // 收场，iOS 的 IosJarHost 也会把它当成本地文件去找而报「JAR 文件不存在」。
+    // 这里先按订阅地址做一次基线解析（HTTP 相对订阅 URL，本地路径相对配置文件），
+    // 刷新结果可用时仍优先用刷新值。
+    final parsedSnapshot = JarAddress.tryParse(snapshot);
+    final baseline =
+        parsedSnapshot != null && parsedSnapshot.isRelative && url.isNotEmpty
+        ? parsedSnapshot.resolveAgainstUrl(_spiderBaseUrl(url)).toAddress()
+        : snapshot;
+    if (resolver == null || url.isEmpty) return baseline;
 
     // The stored snapshot belongs in the key: when 检测/编辑 writes a new one,
     // the cached answer for the old snapshot must not outlive the edit.
@@ -284,11 +295,11 @@ class ScriptRuntime implements ScriptSources {
     // so repeated calls do not each wait out the resolver again.
     if (address.isEmpty) {
       _resolvedSpider[key] = (
-        address: snapshot,
+        address: baseline,
         at: DateTime.now(),
         resolved: false,
       );
-      return snapshot;
+      return baseline;
     }
     _resolvedSpider[key] = (
       address: address,
@@ -296,6 +307,16 @@ class ScriptRuntime implements ScriptSources {
       resolved: true,
     );
     return address;
+  }
+
+  static String _spiderBaseUrl(String sourceUrl) {
+    final lower = sourceUrl.toLowerCase();
+    if (lower.startsWith('http://') ||
+        lower.startsWith('https://') ||
+        lower.startsWith('file://')) {
+      return sourceUrl;
+    }
+    return Uri.file(sourceUrl).toString();
   }
 
   @override
