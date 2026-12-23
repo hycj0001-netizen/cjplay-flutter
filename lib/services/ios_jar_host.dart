@@ -135,7 +135,8 @@ class IosJarHost extends SourceHost {
       'key': key,
       'ext': ext,
       'subscription': '',
-      'cloudAccounts': '',
+      // cloudAccounts 是可选的账号 JSON 文件路径；cjplay-flutter 没有独立账号
+      // 仓库时不能传空串（Java 侧会 Path.of("")），干脆不带这个键。
       'params': params,
       'deadline': _deadlineSeconds(method),
     };
@@ -177,12 +178,29 @@ class IosJarHost extends SourceHost {
 
   @override
   Future<void> release(String key) async {
-    // JVM 侧会话按 LRU 自动回收；Dart 侧保留绑定（重新 bind 会换 session 代际）。
+    _bindings.remove(key);
+    // _issued 保留：JVM 侧会话按 LRU 自动回收、没有 unload 动词，下次同一 key
+    // 换 jar/api 时靠 _issued 比较换新 session 代际。
+  }
+
+  @override
+  Future<SourceProxyResponse> proxy(
+    Map<String, dynamic> params, {
+    Duration? timeout,
+  }) async {
+    // 内嵌 JavaHost 的 CloudDriveBridge 在进程内自己监听 127.0.0.1:9978
+    // 的 /proxy（插件返回的代理图片/播放列表地址直接指向它），无需 Dart
+    // 的 LocalProxyServer 再中转；走到这里说明调用方拿错了宿主。
+    throw const SourceHostException(
+      '内嵌 JVM 的 /proxy 由 JavaHost 自己在 127.0.0.1:9978 提供，不经过 Dart 代理',
+    );
   }
 
   @override
   Future<void> stop() async {
     _started = false;
+    _bindings.clear();
+    _issued.clear();
     // JVM 进程内只能创建一次，常驻到 App 退出。
   }
 

@@ -152,6 +152,42 @@ jobs:
           zip -qry cjplay-flutter-unsigned.ipa Payload
           ls -la cjplay-flutter-unsigned.ipa
 
+      - name: Verify embedded runtimes in packaged IPA
+        if: success()
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import zipfile, os
+          ipa = zipfile.ZipFile('cjplay-flutter-unsigned.ipa')
+          names = ipa.namelist()
+          app = 'Payload/Runner.app/'
+          required = [
+              'Runner', 'JavaHost/host.jar', 'JavaHost/apple-bindings.jar',
+              'lib/lib/modules', 'lib/lib/security/cacerts', 'lib/lib/tzdb.dat',
+              'lib/conf/security/java.security',
+              'nodehost/ios_node_bridge.js', 'nodehost/js_site_host.js',
+              'nodehost/linkedom.js', 'nodehost/cat_host.js',
+              'pyhost/py_host.py', 'pyhost/cjplay_py_bridge.py',
+              'Frameworks/NodeMobile.framework/NodeMobile',
+              'Frameworks/Python.framework/Python',
+              'python.bundle/stdlib/encodings/__init__.pyc',
+              'python.bundle/site-packages/_cffi_backend.fwork',
+          ]
+          missing = [p for p in required if app + p not in names]
+          assert not missing, missing
+          runner = ipa.read(app + 'Runner')
+          for sym in (b'TVAppleRuntimeRequest', b'TVAppleRuntimeTrimIfStarted',
+                      b'TVAppleRuntimeFittedHeap', b'JNI_CreateJavaVM'):
+              assert sym in runner, sym
+          jars = [n for n in names if n.startswith(app + 'JavaHost/lib/') and n.endswith('.jar')]
+          assert len(jars) >= 50, len(jars)
+          pyc = sum(1 for n in names if n.startswith(app + 'python.bundle/') and n.endswith('.pyc'))
+          fw = sum(1 for n in names if n.startswith(app + 'python.bundle/') and n.endswith('.fwork'))
+          assert pyc >= 1000 and fw == 106, (pyc, fw)
+          print('IPA verified:', os.path.getsize('cjplay-flutter-unsigned.ipa'),
+                'bytes, entries', len(names), 'JavaHost jars', len(jars), 'pyc', pyc, 'fwork', fw)
+          PY
+
       - name: Upload unsigned IPA
         if: success()
         uses: actions/upload-artifact@v4

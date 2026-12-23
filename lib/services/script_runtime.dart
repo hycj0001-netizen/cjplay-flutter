@@ -311,8 +311,11 @@ class ScriptRuntime implements ScriptSources {
     }
     if (jarSite && !supportsJar) {
       _lastError =
-          '这个源是 jar 站点（${site.api}），本版不含 jar 运行时'
-          '（它由 Windows 端的 TVBox 兼容环境插件提供）';
+          Platform.isIOS
+              ? '这个源是 jar 站点（${site.api}），本版 cjplay-flutter 尚未装配内嵌 JVM；'
+                    'csp_* JAR 站点请用 cjplay-all 全源版'
+              : '这个源是 jar 站点（${site.api}），本版不含 jar 运行时'
+                    '（它由 Windows 端的 TVBox 兼容环境插件提供）';
       return null;
     }
 
