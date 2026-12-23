@@ -209,7 +209,14 @@ class IosNodeRuntime {
   }
 
   /// 发送一个行-JSON 请求（串行排队），返回宿主的 `{"id":…,"ok":…}` 应答。
-  static Future<String> rpc(String request) async {
+  ///
+  /// [timeout] 作用在本次请求自己的应答等待上：超时会关闭连接并释放队列
+  /// 门闩，避免一个慢 `.js` 站点（或卡死的 Node 宿主）把后续所有请求堵在
+  /// 队里；桥接侧 120 秒兜底同时回收宿主侧的等待槽。
+  static Future<String> rpc(
+    String request, {
+    Duration? timeout,
+  }) async {
     final port = _port;
     if (port == null) {
       throw const SourceHostException('iOS Node 宿主尚未启动');
@@ -249,7 +256,9 @@ class IosNodeRuntime {
       try {
         socket.write('$request\n');
         await socket.flush();
-        return await done.future;
+        return await done.future.timeout(
+          timeout ?? const Duration(seconds: 60),
+        );
       } finally {
         await sub.cancel();
         socket.destroy();
@@ -327,8 +336,13 @@ class IosJsHost extends SourceHost {
     final int id = ++_id;
     final request = jsonEncode({'id': id, 'op': op, ...body});
     await IosNodeRuntime._ensureStarted(_dataDir);
-    final replyJson =
-        await IosNodeRuntime.rpc(request).timeout(timeout ?? callTimeout);
+    final wait = timeout ?? callTimeout;
+    final String replyJson;
+    try {
+      replyJson = await IosNodeRuntime.rpc(request, timeout: wait);
+    } on TimeoutException {
+      throw SourceHostException('源没有在 ${wait.inSeconds} 秒内回应');
+    }
     Map<String, dynamic> reply;
     try {
       final decoded = jsonDecode(replyJson);
@@ -339,6 +353,12 @@ class IosJsHost extends SourceHost {
     }
     if (reply['ok'] != true) {
       throw SourceHostException('${reply['error'] ?? '调用失败'}');
+    }
+    final replyId = reply['id'];
+    if (replyId != null && replyId != id) {
+      throw SourceHostException(
+        '$label 应答编号不匹配（期望 $id，收到 $replyId）',
+      );
     }
     return reply;
   }
