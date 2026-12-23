@@ -86,15 +86,17 @@ jobs:
           test -f assets/runtime/node/ios_node_bridge.js
           test -f assets/runtime/node/js_site_host.js
           test -f assets/runtime/node/linkedom.js
+          test -f assets/runtime/node/cat_host.js
           node --check assets/runtime/node/ios_node_bridge.js
           mkdir -p "$APP/Frameworks"
           rm -rf "$APP/Frameworks/NodeMobile.framework"
           cp -R "$R/NodeMobile.framework" "$APP/Frameworks/NodeMobile.framework"
           rm -rf "$APP/nodehost"
           mkdir -p "$APP/nodehost"
-          cp assets/runtime/node/ios_node_bridge.js assets/runtime/node/js_site_host.js assets/runtime/node/linkedom.js "$APP/nodehost/"
+          cp assets/runtime/node/ios_node_bridge.js assets/runtime/node/js_site_host.js assets/runtime/node/linkedom.js assets/runtime/node/cat_host.js "$APP/nodehost/"
           test -f "$APP/Frameworks/NodeMobile.framework/NodeMobile"
           test -f "$APP/nodehost/js_site_host.js"
+          test -f "$APP/nodehost/cat_host.js"
           ls "$APP/nodehost"
           du -sh "$APP/Frameworks/NodeMobile.framework" "$APP/nodehost"
 

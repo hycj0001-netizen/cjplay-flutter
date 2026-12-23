@@ -15,6 +15,7 @@ import 'services/config_fetcher.dart';
 import 'services/custom_fonts.dart';
 import 'services/data_locale.dart';
 import 'services/ios_file_selector.dart';
+import 'services/ios_cat_host.dart';
 import 'services/ios_python_runtime.dart';
 import 'services/jar_address.dart';
 import 'services/local_script_store.dart'
@@ -171,6 +172,16 @@ Future<void> _bootstrap() async {
       bundleRoot: Directory('$dataRoot${sep}cat'),
     );
     debugPrint('LcbSpider: runtime ready (${runtime.node})');
+  } else if (Platform.isIOS) {
+    // [cjplay fork] iOS：猫源走内嵌 NodeMobile（与 TVBox `.js` 站点共用同一个
+    // Node 进程；ios_node_bridge.js 一并 require cat_host.js）。首次用到才启动。
+    store.spider = SpiderSession(
+      nodePath: '',
+      hostScript: '',
+      bundleRoot: Directory('$dataRoot${sep}cat'),
+      hostFactory: () => IosCatHost(jsDataDir: '$dataRoot${sep}jssrc'),
+    );
+    debugPrint('LcbSpider: ios in-process NodeMobile host');
   } else {
     debugPrint('LcbSpider: runtime absent, spider features unavailable');
   }

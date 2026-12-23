@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math';
 
 import 'package:ffi/ffi.dart';
 
@@ -25,6 +26,20 @@ class IosNodeRuntime {
   static String? _failure;
   static Future<void>? _starting;
   static Future<void> _tail = Future<void>.value();
+  static int? _catControlPort;
+  static String? _catToken;
+  static String? _catError;
+
+  /// 猫源控制口（127.0.0.1）与它的 x-token；[IosCatHost] 用它们 POST
+  /// /ping、/load、/unload。Node 启动时自动分配，不管谁先触发启动。
+  static int? get catControlPort => _catControlPort;
+  static String? get catToken => _catToken;
+
+  /// cat_host.js 在 Node 里 require 失败时的错误文本（不影响 `.js` 站点宿主）。
+  static String? get catError => _catError;
+
+  /// 供 [IosCatHost] 触发的首次启动（与 IosJsHost 共用同一个 Node 进程）。
+  static Future<void> ensureStarted(String dataDir) => _ensureStarted(dataDir);
 
   static String get _appDir => File(Platform.resolvedExecutable).parent.path;
 
@@ -61,6 +76,7 @@ class IosNodeRuntime {
       'ios_node_bridge.js',
       'js_site_host.js',
       'linkedom.js',
+      'cat_host.js',
     ]) {
       if (!File('$hostDir/$name').existsSync()) {
         throw SourceHostException('缺少 nodehost/$name（CI 未打包 JS 宿主脚本）');
@@ -69,7 +85,12 @@ class IosNodeRuntime {
     final dir = Directory(dataDir);
     await dir.create(recursive: true);
     final portFile = File('$dataDir$_portFileName');
-    for (final stale in [portFile, File('${portFile.path}.error')]) {
+    final catErrorFile = File('${portFile.path}.cat_error');
+    for (final stale in [
+      portFile,
+      File('${portFile.path}.error'),
+      catErrorFile,
+    ]) {
       if (stale.existsSync()) {
         try {
           await stale.delete();
@@ -78,6 +99,21 @@ class IosNodeRuntime {
         }
       }
     }
+
+    // 预分配猫源控制口 + 随机 token（cat_host.js 由统一入口 ios_node_bridge.js
+    // 在同一个 Node 进程内 require，只启动一次 NodeMobile）。
+    final catPort = await _freeLoopbackPort();
+    final random = Random.secure();
+    final catToken = List<String>.generate(
+      16,
+      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+    final catTmp =
+        '${Directory(dataDir).parent.path}${Platform.pathSeparator}cat_tmp';
+    await Directory(catTmp).create(recursive: true);
+    _catControlPort = catPort;
+    _catToken = catToken;
+    _catError = null;
 
     final errors = ReceivePort();
     final firstError = Completer<String>();
@@ -91,7 +127,15 @@ class IosNodeRuntime {
     try {
       await Isolate.spawn(
         _nodeIsolateMain,
-        <String>[lib, bridge, portFile.path, dataDir],
+        <String>[
+          lib,
+          bridge,
+          portFile.path,
+          dataDir,
+          '$catPort',
+          catToken,
+          catTmp,
+        ],
         onError: errors.sendPort,
         errorsAreFatal: true,
         debugName: 'cjplay-node',
@@ -124,10 +168,24 @@ class IosNodeRuntime {
           'iOS Node 宿主启动报错：${detail.isEmpty ? '（详见系统日志）' : detail.split('\n').take(3).join(' | ')}',
         );
       }
+      if (_catError == null && catErrorFile.existsSync()) {
+        try {
+          _catError = catErrorFile.readAsStringSync().trim();
+        } on Object {
+          // 忽略读取失败，IosCatHost 会按 /ping 超时报错。
+        }
+      }
       if (portFile.existsSync()) {
         final port = int.tryParse(portFile.readAsStringSync().trim());
         if (port != null && port > 0) {
           _port = port;
+          if (_catError == null && catErrorFile.existsSync()) {
+            try {
+              _catError = catErrorFile.readAsStringSync().trim();
+            } on Object {
+              // 同上。
+            }
+          }
           await errorSub.cancel();
           errors.close();
           return;
@@ -140,6 +198,14 @@ class IosNodeRuntime {
     throw const SourceHostException(
       'iOS Node 宿主启动超时（45 秒）：NodeMobile 初始化失败或残留文件阻断，详见系统日志',
     );
+  }
+
+  /// 找一个空闲的 loopback TCP 端口（先绑再关，给 cat_host 控制口用）。
+  static Future<int> _freeLoopbackPort() async {
+    final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final port = socket.port;
+    await socket.close();
+    return port;
   }
 
   /// 发送一个行-JSON 请求（串行排队），返回宿主的 `{"id":…,"ok":…}` 应答。
@@ -201,7 +267,15 @@ void _nodeIsolateMain(List<String> args) {
   final nodeStart = library.lookupFunction<
       Int32 Function(Int32, Pointer<Pointer<Uint8>>),
       int Function(int, Pointer<Pointer<Uint8>>)>('node_start');
-  final strings = <String>['node', args[1], args[2], args[3]];
+  final strings = <String>[
+    'node',
+    args[1],
+    args[2],
+    args[3],
+    args[4],
+    args[5],
+    args[6],
+  ];
   var total = 0;
   final encoded = <List<int>>[];
   for (final s in strings) {

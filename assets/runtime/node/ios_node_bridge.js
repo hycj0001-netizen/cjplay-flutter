@@ -12,7 +12,12 @@
 //     不受影响；
 //   * 监听成功后把端口写进 argv[2] 指定的文件，Dart 轮询该文件。
 //
-// argv: ["node", ios_node_bridge.js, <port file>, <dataDir>]
+// argv: ["node", ios_node_bridge.js, <port file>, <dataDir>,
+//        <catControlPort>, <catToken>, <catTmpDir>]
+// 后三个参数让同一个 Node 进程里再 require LaiCuiBa 的 cat_host.js（猫源宿主：
+// 每源一个 worker_threads Worker，fastify/HTTP 源服务器 + 127.0.0.1 控制口
+// /ping /load /unload，带 x-token）。NodeMobile 一个进程只能启动一次，所以
+// TVBox `.js` 站点（js_site_host）与猫源（cat_host）必须共用这次 Node 启动。
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
@@ -69,6 +74,34 @@ try {
 } catch (e) {
   try { fs.writeFileSync(PORT_FILE + '.error', String((e && e.stack) || e)); } catch (e2) {}
   throw e;
+}
+
+// 3b) 猫源宿主：cat_host.js 从 process.argv.slice(2) 取
+//     [controlPort, token, tmpDir, watch, messagePort]。临时替换 argv 后 require，
+//     让它把控制口开在 Dart 预先分配的 127.0.0.1:catPort。它的失败只记录到
+//     `<portFile>.cat_error`，不拖垮同进程的 `.js` 站点宿主。
+const CAT_PORT = Number(process.argv[4]) || 0;
+const CAT_TOKEN = process.argv[5] || '';
+const CAT_TMP = process.argv[6] || DATA_DIR;
+if (CAT_PORT > 0) {
+  const savedArgv = process.argv;
+  process.argv = [
+    savedArgv[0] || 'node',
+    path.join(HERE, 'cat_host.js'),
+    String(CAT_PORT),
+    CAT_TOKEN,
+    CAT_TMP,
+    '0',
+    '0',
+  ];
+  try {
+    try { fs.mkdirSync(CAT_TMP, { recursive: true }); } catch (e) {}
+    require(path.join(HERE, 'cat_host.js'));
+  } catch (e) {
+    try { fs.writeFileSync(PORT_FILE + '.cat_error', String((e && e.stack) || e)); } catch (e2) {}
+  } finally {
+    process.argv = savedArgv;
+  }
 }
 
 // 4) TCP 行协议。chain 保证一次只有一个请求进入宿主、应答与连接一一对应。
