@@ -99,7 +99,7 @@ class IosCatHost implements CatControl {
       // HttpClientRequest.write 的 Latin-1 限制打断。
       request.add(utf8.encode(jsonEncode(body)));
       final response = await request.close().timeout(timeout);
-      final text = await utf8.decodeStream(response);
+      final text = await utf8.decodeStream(response).timeout(timeout);
       if (response.statusCode != HttpStatus.ok) {
         if (text.isNotEmpty) {
           try {

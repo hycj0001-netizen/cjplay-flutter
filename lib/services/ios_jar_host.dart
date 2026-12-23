@@ -110,7 +110,16 @@ class IosJarHost extends SourceHost {
     }
     final api = binding?.api ?? '';
     final session = binding?.session ?? key;
-    final jar = await _ensureJar(address);
+    final ({String path, String digest}) jar;
+    try {
+      // jar 下载同样要有上限：下载卡死不能让整次调用无限挂起。JVM 侧
+      // 冷转换另有 6 分钟/7 分钟超时，这里只约束下载/校验阶段。
+      jar = await _ensureJar(address).timeout(const Duration(minutes: 3));
+    } on TimeoutException {
+      throw const SourceHostException(
+        '下载 JAR 超时（3 分钟）：jar 地址无响应或被限速，请检查网络或换一个源',
+      );
+    }
     final params = _paramsFor(method, args);
 
     final base = _base.path;
@@ -329,15 +338,20 @@ class IosJarHost extends SourceHost {
   Future<List<int>> _download(String url, {int maxBytes = 48 * 1024 * 1024}) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20)
+      ..idleTimeout = const Duration(seconds: 30)
       ..userAgent = 'okhttp/4.12.0';
     try {
-      final request = await client.getUrl(Uri.parse(url));
-      final response = await request.close();
+      final request = await client
+          .getUrl(Uri.parse(url))
+          .timeout(const Duration(seconds: 25));
+      final response = await request.close().timeout(
+        const Duration(seconds: 25),
+      );
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw SourceHostException('下载 JAR 失败：HTTP ${response.statusCode}');
       }
       final builder = BytesBuilder(copy: false);
-      await for (final chunk in response) {
+      await for (final chunk in response.timeout(const Duration(seconds: 30))) {
         builder.add(chunk);
         if (builder.length > maxBytes) {
           throw SourceHostException('JAR 文件过大（超过 ${maxBytes ~/ (1024 * 1024)}MB）');
@@ -346,6 +360,8 @@ class IosJarHost extends SourceHost {
       return builder.takeBytes();
     } on SourceHostException {
       rethrow;
+    } on TimeoutException {
+      throw const SourceHostException('下载 JAR 超时：服务器长时间没有响应');
     } on Object catch (error) {
       throw SourceHostException('下载 JAR 失败：$error');
     } finally {
