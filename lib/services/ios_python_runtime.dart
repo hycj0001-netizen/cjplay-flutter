@@ -165,7 +165,11 @@ class IosPythonRuntime {
   }
 
   /// 发送一个行-JSON 请求，返回 `{"id":n,"ok":true,"result":...}` 形状的应答。
-  static Future<String> exec(String request) async {
+  ///
+  /// [timeout] 作用在本次 `Isolate.run` 的应答等待上：超时即释放串行队列
+  /// 门闩，避免一个卡住的 `.py` 调用（例如源里的阻塞网络请求）把后续所有
+  /// Python 调用永远堵在队里；后台 isolate 等 GIL 释放后自然收尾。
+  static Future<String> exec(String request, {Duration? timeout}) async {
     await _ensureStarted();
     final libPath = _libPath!;
     final funcAddr = _funcAddr;
@@ -176,7 +180,7 @@ class IosPythonRuntime {
       await previous;
       return await Isolate.run(
         () => _callBridgeInIsolate(libPath, funcAddr, request),
-      );
+      ).timeout(timeout ?? const Duration(minutes: 2));
     } finally {
       gate.complete();
     }
@@ -252,8 +256,13 @@ class IosPyHost extends SourceHost {
   }) async {
     final int id = ++_id;
     final request = jsonEncode({'id': id, 'op': op, ...body});
-    final replyJson =
-        await IosPythonRuntime.exec(request).timeout(timeout ?? callTimeout);
+    final wait = timeout ?? callTimeout;
+    final String replyJson;
+    try {
+      replyJson = await IosPythonRuntime.exec(request, timeout: wait);
+    } on TimeoutException {
+      throw SourceHostException('源没有在 ${wait.inSeconds} 秒内回应');
+    }
     Map<String, dynamic> reply;
     try {
       final decoded = jsonDecode(replyJson);
@@ -264,6 +273,12 @@ class IosPyHost extends SourceHost {
     }
     if (reply['ok'] != true) {
       throw SourceHostException('${reply['error'] ?? '调用失败'}');
+    }
+    final replyId = reply['id'];
+    if (replyId != null && replyId != id) {
+      throw SourceHostException(
+        '$label 应答编号不匹配（期望 $id，收到 $replyId）',
+      );
     }
     return reply;
   }
