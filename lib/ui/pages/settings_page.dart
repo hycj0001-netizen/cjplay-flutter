@@ -197,6 +197,17 @@ class _SettingsPageState extends State<SettingsPage> {
     // never visited this session (e.g. a runtime installed in an earlier one).
     if (detectLcbPlatform() == LcbPlatform.android) {
       _primeNodeStatus();
+    } else if (detectLcbPlatform() == LcbPlatform.ios) {
+      // [cjplay fork] iOS：Node.js 18.20.4 随 App 内嵌（NodeMobile，进程内），
+      // 没有下载/安装渠道，直接记为已就绪，避免显示成「未安装」。
+      nodeStatus.value = const NodeState(
+        installed: true,
+        abi: 'arm64',
+        supported: true,
+        version: '18.20.4 (NodeMobile)',
+        size: 0,
+        running: false,
+      );
     } else {
       // 桌面端：TVBox 环境插件的探测原本只在详情页发生，导致设置首页和
       // 中间入口页首帧先显示「未安装」，进入详情页后才刷新成「已安装」。
@@ -911,6 +922,13 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ];
       case 'Node.js 运行环境':
+        if (detectLcbPlatform() == LcbPlatform.ios) {
+          return _infoRows(
+            'Node.js 运行环境',
+            '本版已内嵌 Node.js 18.20.4（NodeMobile，进程内）。'
+            'TVBox .js 站点与猫源直接使用，无需下载安装。',
+          );
+        }
         return [const _NodeRuntimeSection()];
       // 入口已隐藏，但子页保留：后续补齐磁力 / PHP 运行时后直接放开入口即可。
       case '磁力播放':
@@ -952,6 +970,13 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 即可。手机端原生支持 TVBox，这里不放 TVBox 行；桌面端整页保持原来的
   /// 兼容环境入口卡。
   List<Widget> _envPluginRows() {
+    if (detectLcbPlatform() == LcbPlatform.ios) {
+      return _infoRows(
+        'Node.js 运行环境',
+        '本版已内嵌 Node.js 18.20.4（NodeMobile，进程内）。'
+        'TVBox .js 站点与猫源直接使用，无需下载安装。',
+      );
+    }
     const notInstalled = '未安装';
     return [
       _Group(
