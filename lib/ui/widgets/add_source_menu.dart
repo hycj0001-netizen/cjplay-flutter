@@ -10,6 +10,7 @@ import '../../core/store_scope.dart';
 import '../../core/theme.dart';
 import '../../models/models.dart';
 import '../../services/emby_client.dart';
+import '../../services/ios_folder_picker.dart';
 import '../../services/webdav_client.dart';
 import '../../services/script_runtime.dart' show isCatBundleAddress;
 import '../../services/source_import.dart';
@@ -159,21 +160,19 @@ Future<void> _importLiveFiles(BuildContext context) async {
 }
 
 Future<void> _importFolder(BuildContext context) async {
-  if (Platform.isIOS) {
-    // file_selector_ios 未实现 getDirectoryPath（会抛 UnimplementedError）。
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      const SnackBar(
-        content: Text('iOS 不支持选文件夹：请用「导入文件」多选 .py/.js，或「从 ZIP 本地包导入」'),
-        duration: Duration(seconds: 6),
-      ),
-    );
-    return;
+  try {
+    // file_selector_ios 未实现 getDirectoryPath（会抛 UnimplementedError）；
+    // iOS 走 Runner 原生 UIDocumentPicker（选择后复制到临时目录再递归导入）。
+    final dir = Platform.isIOS
+        ? await pickIosFolder()
+        : await getDirectoryPath(confirmButtonText: '导入这个文件夹');
+    if (dir == null || !context.mounted) return;
+    final outcome = await importDirectory(dir);
+    if (!context.mounted) return;
+    await _finishImport(context, outcome);
+  } on Object catch (error) {
+    if (context.mounted) _showImportError(context, error);
   }
-  final dir = await getDirectoryPath(confirmButtonText: '导入这个文件夹');
-  if (dir == null || !context.mounted) return;
-  final outcome = await importDirectory(dir);
-  if (!context.mounted) return;
-  await _finishImport(context, outcome);
 }
 
 Future<void> _importZip(BuildContext context) async {
