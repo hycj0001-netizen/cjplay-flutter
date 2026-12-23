@@ -170,6 +170,11 @@ class _SettingsPageState extends State<SettingsPage> {
   final ImageCacheStats _imageCache = ImageCacheStats();
   final TmdbCache _tmdbCache = TmdbCache();
 
+  // 「JVM 运行环境 → JVM 启动自检」的本页状态。
+  bool _jvmTesting = false;
+  String? _jvmTestResult;
+  bool _jvmTestOk = false;
+
   LcbPageHeader? _headerController;
   bool _initialSubApplied = false;
 
@@ -774,7 +779,11 @@ class _SettingsPageState extends State<SettingsPage> {
               // iOS 包内嵌 NodeMobile 与 OpenJDK Zero + JavaHost，不经过 Android
               // 的 TVBox 兼容环境 MethodChannel，状态不能沿用探测结果。
               value: detectLcbPlatform() == LcbPlatform.ios
-                  ? (IosJvmRuntime.available && IosJvmRuntime.assetsPresent
+                  ? (_jvmTesting
+                        ? '检测中'
+                        : _jvmTestResult != null
+                        ? (_jvmTestOk ? '自检通过' : '自检失败')
+                        : IosJvmRuntime.available && IosJvmRuntime.assetsPresent
                         ? '就绪'
                         : '部分就绪')
                   : null,
@@ -946,14 +955,37 @@ class _SettingsPageState extends State<SettingsPage> {
         return [const _NodeRuntimeSection()];
       case 'JVM 运行环境':
         final ready = IosJvmRuntime.available && IosJvmRuntime.assetsPresent;
-        return _infoRows(
-          'JVM 运行环境（csp_* JAR）',
-          ready
-              ? '本版已内嵌 OpenJDK Zero + JavaHost（进程内），csp_* JAR 站点直接使用，'
-                    '无需下载安装。首次打开某个 JAR 时要在本机把 DEX 转成 JVM 字节码，'
-                    '可能耗时数十秒到数分钟，请稍候等待；同一 JAR 之后复用转换缓存。'
-              : '本版安装包未装配内嵌 JVM，csp_* JAR 站点暂用 cjplay-all 全源版。',
-        );
+        return [
+          ..._infoRows(
+            'JVM 运行环境（csp_* JAR）',
+            ready
+                ? '本版已内嵌 OpenJDK Zero + JavaHost（进程内），csp_* JAR 站点直接使用，'
+                      '无需下载安装。首次打开某个 JAR 时要在本机把 DEX 转成 JVM 字节码，'
+                      '可能耗时数十秒到数分钟，请稍候等待；同一 JAR 之后复用转换缓存。'
+                : '本版安装包未装配内嵌 JVM，csp_* JAR 站点暂用 cjplay-all 全源版。',
+          ),
+          if (ready)
+            _Group(
+              rows: [
+                _Row(
+                  icon: Icons.fact_check_outlined,
+                  color: LcbColors.sysBlue,
+                  title: 'JVM 启动自检',
+                  subtitle: _jvmTesting
+                      ? '正在启动内嵌 OpenJDK Zero（首次可能需要几秒到几十秒）…'
+                      : (_jvmTestResult ??
+                            '点一下验证本机 JVM 能否启动；会初始化常驻 JVM，不影响之后的 JAR 源'),
+                  subtitleMaxLines: 3,
+                  value: _jvmTesting
+                      ? '检测中'
+                      : (_jvmTestResult == null
+                            ? '开始'
+                            : (_jvmTestOk ? '正常' : '失败')),
+                  onTap: _jvmTesting ? null : _runJvmSelfTest,
+                ),
+              ],
+            ),
+        ];
       // 入口已隐藏，但子页保留：后续补齐磁力 / PHP 运行时后直接放开入口即可。
       case '磁力播放':
         return _infoRows(
@@ -977,6 +1009,32 @@ class _SettingsPageState extends State<SettingsPage> {
         ];
       default:
         return const [];
+    }
+  }
+
+  Future<void> _runJvmSelfTest() async {
+    if (_jvmTesting) return;
+    setState(() {
+      _jvmTesting = true;
+      _jvmTestResult = null;
+    });
+    try {
+      final message = await IosJvmRuntime.selfTest();
+      if (!mounted) return;
+      setState(() {
+        _jvmTestOk = true;
+        _jvmTestResult = message;
+      });
+      _toast(message);
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _jvmTestOk = false;
+        _jvmTestResult = 'JVM 启动失败：$error';
+      });
+      _toast('JVM 启动失败：$error');
+    } finally {
+      if (mounted) setState(() => _jvmTesting = false);
     }
   }
 

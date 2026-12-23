@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
@@ -101,6 +102,38 @@ class IosJvmRuntime {
     } finally {
       gate.complete();
     }
+  }
+
+  /// 真启动一次内嵌 JVM（`InProcessHost` 的 `trim` 命令，不需要插件或 JAR），
+  /// 返回可读摘要；失败抛 [SourceHostException]。设置页「JVM 启动自检」用它
+  /// 在不打开任何 JAR 源的情况下验证本机 OpenJDK Zero + JavaHost 能否启动。
+  static Future<String> selfTest({
+    Duration timeout = const Duration(seconds: 120),
+  }) async {
+    final response = await request('{"command":"trim"}', timeout: timeout);
+    Map<String, dynamic> envelope;
+    try {
+      final decoded = jsonDecode(response);
+      envelope = decoded is Map ? Map<String, dynamic>.from(decoded) : {};
+    } on FormatException {
+      final preview = response.length > 200
+          ? response.substring(0, 200)
+          : response;
+      throw SourceHostException('JVM 自检返回异常：$preview');
+    }
+    final error = envelope['error'];
+    if (error != null && '$error'.trim().isNotEmpty) {
+      throw SourceHostException('JVM 启动失败：$error');
+    }
+    final result = envelope['result'];
+    if (result == null) {
+      final preview = response.length > 200
+          ? response.substring(0, 200)
+          : response;
+      throw SourceHostException('JVM 自检没有返回结果：$preview');
+    }
+    final summary = '$result'.trim();
+    return summary.isEmpty ? '内嵌 JVM 启动正常' : '内嵌 JVM 启动正常：$summary';
   }
 }
 
