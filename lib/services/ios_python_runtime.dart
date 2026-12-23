@@ -35,6 +35,27 @@ class IosPythonRuntime {
 
   static String get _appDir => File(Platform.resolvedExecutable).parent.path;
 
+  /// 安装包内是否带了 CPython 运行时资产（解释器、stdlib、pyhost）。
+  static bool get available {
+    if (!Platform.isIOS) return false;
+    final app = _appDir;
+    return File('$app/Frameworks/Python.framework/Python').existsSync() &&
+        Directory('$app/python.bundle/stdlib').existsSync() &&
+        File('$app/pyhost/py_host.py').existsSync();
+  }
+
+  /// 启动内嵌 CPython 与 pyhost，ping 一次返回版本；供设置页自检。
+  static Future<String> selfTest() async {
+    await _ensureStarted();
+    final host = IosPyHost();
+    await host.start();
+    final version = await host.ping();
+    if (version == null || version.trim().isEmpty) {
+      throw const SourceHostException('内嵌 Python 宿主没有返回版本号');
+    }
+    return '内嵌 Python 宿主启动正常：${version.trim()}';
+  }
+
   static Future<void> _ensureStarted() async {
     final existing = _starting;
     if (existing != null) return existing;

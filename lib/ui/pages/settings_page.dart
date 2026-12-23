@@ -41,6 +41,7 @@ import '../../services/image_cache_stats.dart';
 import '../../services/ios_cat_host.dart';
 import '../../services/ios_jvm_runtime.dart';
 import '../../services/ios_node_runtime.dart';
+import '../../services/ios_python_runtime.dart';
 import '../../services/local_script_store.dart' show appDataRoot;
 import '../../services/node_channel.dart';
 import '../../services/node_release.dart';
@@ -181,6 +182,11 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _nodeTesting = false;
   String? _nodeTestResult;
   bool _nodeTestOk = false;
+
+  // 「Python 运行环境 → Python 启动自检」的本页状态。
+  bool _pyTesting = false;
+  String? _pyTestResult;
+  bool _pyTestOk = false;
 
   LcbPageHeader? _headerController;
   bool _initialSubApplied = false;
@@ -786,12 +792,13 @@ class _SettingsPageState extends State<SettingsPage> {
               // iOS 包内嵌 NodeMobile 与 OpenJDK Zero + JavaHost，不经过 Android
               // 的 TVBox 兼容环境 MethodChannel，状态不能沿用探测结果。
               value: detectLcbPlatform() == LcbPlatform.ios
-                  ? (_jvmTesting || _nodeTesting
+                  ? (_jvmTesting || _nodeTesting || _pyTesting
                         ? '检测中'
                         : (_jvmTestResult != null && !_jvmTestOk) ||
-                              (_nodeTestResult != null && !_nodeTestOk)
+                              (_nodeTestResult != null && !_nodeTestOk) ||
+                              (_pyTestResult != null && !_pyTestOk)
                         ? '自检失败'
-                        : (_jvmTestOk || _nodeTestOk)
+                        : (_jvmTestOk || _nodeTestOk || _pyTestOk)
                         ? '自检通过'
                         : IosJvmRuntime.available && IosJvmRuntime.assetsPresent
                         ? '就绪'
@@ -1018,6 +1025,38 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
             ),
         ];
+      case 'Python 运行环境':
+        final pyReady = IosPythonRuntime.available;
+        return [
+          ..._infoRows(
+            'Python 运行环境（.py 站点）',
+            pyReady
+                ? '本版已内嵌 CPython 3.13 与 pyhost（进程内），TVBox .py 站点直接使用，'
+                      '无需下载安装；Python 源由内嵌解释器执行，网络请求由 pyhost 处理。'
+                : '本版安装包缺少 Python 运行时资产，.py 站点暂不可用。',
+          ),
+          if (pyReady)
+            _Group(
+              rows: [
+                _Row(
+                  icon: Icons.fact_check_outlined,
+                  color: LcbColors.sysIndigo,
+                  title: 'Python 启动自检',
+                  subtitle: _pyTesting
+                      ? '正在启动内嵌 CPython 与 pyhost（首次可能需要几秒）…'
+                      : (_pyTestResult ??
+                            '点一下验证内嵌 Python 解释器与 pyhost 能否应答；会初始化常驻解释器'),
+                  subtitleMaxLines: 3,
+                  value: _pyTesting
+                      ? '检测中'
+                      : (_pyTestResult == null
+                            ? '开始'
+                            : (_pyTestOk ? '正常' : '失败')),
+                  onTap: _pyTesting ? null : _runPythonSelfTest,
+                ),
+              ],
+            ),
+        ];
       // 入口已隐藏，但子页保留：后续补齐磁力 / PHP 运行时后直接放开入口即可。
       case '磁力播放':
         return _infoRows(
@@ -1106,6 +1145,32 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  Future<void> _runPythonSelfTest() async {
+    if (_pyTesting) return;
+    setState(() {
+      _pyTesting = true;
+      _pyTestResult = null;
+    });
+    try {
+      final message = await IosPythonRuntime.selfTest();
+      if (!mounted) return;
+      setState(() {
+        _pyTestOk = true;
+        _pyTestResult = message;
+      });
+      _toast(message);
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _pyTestOk = false;
+        _pyTestResult = 'Python 启动失败：$error';
+      });
+      _toast('Python 启动失败：$error');
+    } finally {
+      if (mounted) setState(() => _pyTesting = false);
+    }
+  }
+
   List<Widget> _infoRows(String title, String note) => [
     _Group(
       rows: [
@@ -1155,9 +1220,26 @@ class _SettingsPageState extends State<SettingsPage> {
                   : '未装配',
               onTap: () => _open('JVM 运行环境'),
             ),
+            _Row(
+              icon: Icons.code,
+              color: LcbColors.sysIndigo,
+              title: 'Python 运行环境',
+              subtitle: IosPythonRuntime.available
+                  ? '已内嵌 CPython 3.13 与 pyhost（进程内）；TVBox .py 站点直接使用'
+                  : '安装包缺少 Python 运行时资产',
+              subtitleMaxLines: 2,
+              value: _pyTesting
+                  ? '检测中'
+                  : _pyTestResult != null
+                  ? (_pyTestOk ? '正常' : '失败')
+                  : IosPythonRuntime.available
+                  ? '就绪'
+                  : '未装配',
+              onTap: () => _open('Python 运行环境'),
+            ),
           ],
         ),
-        const _Note('本版 iOS：Node.js（NodeMobile）与 JVM（OpenJDK Zero + JavaHost）都随安装包内嵌，无需另行安装。'),
+        const _Note('本版 iOS：Node.js（NodeMobile）、JVM（OpenJDK Zero + JavaHost）与 Python（CPython 3.13）都随安装包内嵌，无需另行安装。'),
       ];
     }
     const notInstalled = '未安装';
