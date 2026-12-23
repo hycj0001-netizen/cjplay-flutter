@@ -24,5 +24,6 @@ jobs:
           unzip -o dist/artifact.zip -d dist
           ls -lh dist
           test -f dist/apple-runtime-ios.tar.gz
-          tar -tzf dist/apple-runtime-ios.tar.gz | head -30
+          tar -tzf dist/apple-runtime-ios.tar.gz > dist/list.txt
+          head -30 dist/list.txt
           gh release create runtime-ios-v1 dist/apple-runtime-ios.tar.gz             --title "AppleRuntime iOS v1 (OpenJDK Zero + JavaHost)"             --notes "Built by apple-runtime workflow run 51230754639 from GPL-3.0 Yingxia sources (jo32/tvbox-silicon). Contains libTVAppleRuntime.a, include/, Resources/{JavaHost,lib}."             || gh release upload runtime-ios-v1 dist/apple-runtime-ios.tar.gz --clobber
