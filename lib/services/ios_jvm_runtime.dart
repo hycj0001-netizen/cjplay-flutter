@@ -1,0 +1,127 @@
+import 'dart:async';
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:ffi/ffi.dart';
+
+import 'source_host.dart';
+
+/// [cjplay fork] 内嵌 OpenJDK Zero（AppleRuntime，来自 GPL-3.0 的 Yingxia 运行时）
+/// 的 Dart FFI 桥。
+///
+/// 原生侧导出（见 Yingxia `Runtime/AppleRuntime/Native/AppleRuntime.m`）：
+///
+///   char *TVAppleRuntimeRequest(const char *resourcePath, const char *requestJSON);
+///
+/// 第一个参数是 App 资源根（`Runner.app`，下面要有 `JavaHost/` 与 `lib/`），
+/// 第二个参数是 InProcessHost 请求 JSON；返回 malloc 的应答 JSON 字符串，调用方
+/// free。第一次调用会在进程内 `JNI_CreateJavaVM`（OpenJDK Zero 静态库），随后
+/// 加载 JavaHost（DEX→JVM 转换、Android API 兼容、CatVod Spider 宿主）。
+///
+/// JVM 启动与 DEX 转换可能耗时几十秒到数分钟，而且 `JNI_CreateJavaVM` 一次只能
+/// 初始化一个 JVM。因此请求放 `Isolate.run` 的后台线程并串行排队，UI 线程不被
+/// 阻塞（JVM 初始化后每个线程由 AppleRuntime.m attach/detach）。
+class IosJvmRuntime {
+  IosJvmRuntime._();
+
+  static Future<void> _tail = Future<void>.value();
+  static bool? _available;
+
+  /// Flutter 可执行文件所在目录 = `Runner.app`，即 AppleRuntime 的 resourcePath。
+  static String get resourcePath => File(Platform.resolvedExecutable).parent.path;
+
+  /// 只查符号，不启动 JVM。iOS 安装包里 Runner 链接了 `libTVAppleRuntime.a`
+  /// 并且以 `-Wl,-export_dynamic` 导出时返回 true；尚未装配原生运行时的构建
+  /// 返回 false，主程序据此维持旧的「本版不含 jar 运行时」提示。
+  static bool get available {
+    final cached = _available;
+    if (cached != null) return cached;
+    if (!Platform.isIOS) {
+      _available = false;
+      return false;
+    }
+    try {
+      final process = DynamicLibrary.process();
+      process.lookupFunction<
+        Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>),
+        Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>)
+      >('TVAppleRuntimeRequest');
+      _available = true;
+    } on Object {
+      _available = false;
+    }
+    return _available!;
+  }
+
+  /// 资源是否齐全：Runner.app/JavaHost/host.jar 与 Runner.app/lib/lib/modules
+  /// （jimage）以及 host 的 lib/*.jar。
+  static bool get assetsPresent {
+    final root = resourcePath;
+    return File('$root/JavaHost/host.jar').existsSync() &&
+        Directory('$root/JavaHost/lib').existsSync() &&
+        File('$root/lib/lib/modules').existsSync() &&
+        File('$root/lib/security/cacerts').existsSync();
+  }
+
+  /// 发一个 InProcessHost 请求 JSON，返回 AppleRuntime 的应答 JSON 字符串。
+  /// 串行排队；`Isolate.run` 中通过 `DynamicLibrary.process()` 取导出符号。
+  static Future<String> request(String requestJson) async {
+    if (!Platform.isIOS) {
+      throw const SourceHostException('IosJvmRuntime 仅用于 iOS');
+    }
+    if (!available) {
+      throw const SourceHostException(
+        '本版安装包没有链接内嵌 JVM（cjplay-flutter 的 AppleRuntime 尚未装配）',
+      );
+    }
+    if (!assetsPresent) {
+      throw const SourceHostException(
+        '缺少内嵌 JVM 资源：Runner.app/JavaHost 或 Runner.app/lib（lib/modules、security/cacerts）不完整',
+      );
+    }
+    final root = resourcePath;
+    final gate = Completer<void>();
+    final previous = _tail;
+    _tail = gate.future;
+    try {
+      await previous;
+      return await Isolate.run(() => _jvmRequestInIsolate(root, requestJson));
+    } finally {
+      gate.complete();
+    }
+  }
+}
+
+/// 后台 isolate 线程里调 `TVAppleRuntimeRequest`；返回值由 malloc 分配，用 libc
+/// `free`（package:ffi 的 malloc.free 走同一个 libc）释放。空指针/异常折成协议内
+/// 的 error JSON，供上层统一报错。
+String _jvmRequestInIsolate(String resourcePath, String requestJson) {
+  final process = DynamicLibrary.process();
+  final request = process.lookupFunction<
+    Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>),
+    Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>)
+  >('TVAppleRuntimeRequest');
+  final rootPtr = resourcePath.toNativeUtf8();
+  late final Pointer<Utf8> jsonPtr;
+  try {
+    jsonPtr = requestJson.toNativeUtf8();
+  } on Object {
+    malloc.free(rootPtr);
+    rethrow;
+  }
+  Pointer<Utf8> outPtr = nullptr;
+  try {
+    outPtr = request(rootPtr, jsonPtr);
+    if (outPtr == nullptr) {
+      return '{"error":"内嵌 JVM 没有返回应答（原生桥返回空指针）","errorCode":"embedded_request"}';
+    }
+    return outPtr.toDartString();
+  } finally {
+    if (outPtr != nullptr) {
+      malloc.free(outPtr.cast<Void>());
+    }
+    malloc.free(jsonPtr);
+    malloc.free(rootPtr);
+  }
+}

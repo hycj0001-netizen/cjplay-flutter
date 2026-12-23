@@ -16,6 +16,8 @@ import 'services/custom_fonts.dart';
 import 'services/data_locale.dart';
 import 'services/ios_file_selector.dart';
 import 'services/ios_cat_host.dart';
+import 'services/ios_jar_host.dart';
+import 'services/ios_jvm_runtime.dart';
 import 'services/ios_python_runtime.dart';
 import 'services/jar_address.dart';
 import 'services/local_script_store.dart'
@@ -209,13 +211,21 @@ Future<void> _bootstrap() async {
       hostFactory: Platform.isAndroid
           ? (kind) => kind == 'py' ? ChaquopyPyHost() : null
           : Platform.isIOS
-              ? (kind) => kind == 'py' ? IosPyHost() : null
+              ? (kind) => kind == 'py'
+                  ? IosPyHost()
+                  : kind == 'jar' && IosJvmRuntime.available
+                  ? IosJarHost()
+                  : null
               : (kind) => kind == 'jar' ? tvboxController.host.jarHost() : null,
       // Android's factory only answers `py`; without this, supportsJar reads
       // the non-null factory as "jar works here" and the failure surfaces as
       // a missing runtime after the user has already picked the site.
       // jar 站点需要 TVBox 兼容环境（桌面模拟器）/Android 原生——iOS 没有。
-      jarAvailable: !Platform.isAndroid && !Platform.isIOS,
+      // [cjplay fork] iOS：只有 Runner 链接并导出内嵌 JVM（AppleRuntime）的构建
+      // 才开放 csp_* JAR 站点；尚未装配原生运行时则维持「本版不含 jar 运行时」。
+      jarAvailable: Platform.isIOS
+          ? IosJvmRuntime.available
+          : !Platform.isAndroid,
       // Resolve the current `spider` from the subscription at use time: the
       // stored snapshot is taken at import/check and goes stale when the
       // author moves the jar. Both platforms share this one resolver. The
