@@ -142,8 +142,10 @@ class IosJarHost extends SourceHost {
     };
     final String response;
     try {
-      response = await IosJvmRuntime.request(jsonEncode(request))
-          .timeout(timeout ?? callTimeout);
+      response = await IosJvmRuntime.request(
+        jsonEncode(request),
+        timeout: timeout ?? callTimeout,
+      );
     } on TimeoutException {
       throw SourceHostException(
         'JAR 源（$api）在 ${(timeout ?? callTimeout).inSeconds}s 内没有返回'

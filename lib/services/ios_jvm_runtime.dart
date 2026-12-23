@@ -69,7 +69,13 @@ class IosJvmRuntime {
 
   /// 发一个 InProcessHost 请求 JSON，返回 AppleRuntime 的应答 JSON 字符串。
   /// 串行排队；`Isolate.run` 中通过 `DynamicLibrary.process()` 取导出符号。
-  static Future<String> request(String requestJson) async {
+  /// [timeout] 到点即抛 [TimeoutException] 并释放队列门闩，避免一个卡死的
+  /// 原生请求（spider 不配合截止时间时）把后续所有 JAR 调用永远堵在队里；
+  /// 后台 isolate 线程由 AppleRuntime 的 deadline/GIL 状态自行收尾。
+  static Future<String> request(
+    String requestJson, {
+    Duration? timeout,
+  }) async {
     if (!Platform.isIOS) {
       throw const SourceHostException('IosJvmRuntime 仅用于 iOS');
     }
@@ -89,7 +95,9 @@ class IosJvmRuntime {
     _tail = gate.future;
     try {
       await previous;
-      return await Isolate.run(() => _jvmRequestInIsolate(root, requestJson));
+      return await Isolate.run(
+        () => _jvmRequestInIsolate(root, requestJson),
+      ).timeout(timeout ?? const Duration(minutes: 7));
     } finally {
       gate.complete();
     }
