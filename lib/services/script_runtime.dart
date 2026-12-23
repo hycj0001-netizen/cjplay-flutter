@@ -249,7 +249,7 @@ class ScriptRuntime implements ScriptSources {
     final parsedSnapshot = JarAddress.tryParse(snapshot);
     final baseline =
         parsedSnapshot != null && parsedSnapshot.isRelative && url.isNotEmpty
-        ? parsedSnapshot.resolveAgainstUrl(_spiderBaseUrl(url)).toAddress()
+        ? _resolveSpiderBaseline(parsedSnapshot, url)
         : snapshot;
     if (resolver == null || url.isEmpty) return baseline;
 
@@ -309,14 +309,28 @@ class ScriptRuntime implements ScriptSources {
     return address;
   }
 
-  static String _spiderBaseUrl(String sourceUrl) {
+  /// Resolves a relative jar snapshot against the source URL without
+  /// percent-encoding local paths: `JarAddress.localPath` deliberately does
+  /// not URI-decode (TVBox never does), so `Uri.file(...)` would turn spaces
+  /// or Chinese characters into `%20`/`%E4…` and break the file lookup.
+  static String _resolveSpiderBaseline(JarAddress parsed, String sourceUrl) {
     final lower = sourceUrl.toLowerCase();
-    if (lower.startsWith('http://') ||
-        lower.startsWith('https://') ||
-        lower.startsWith('file://')) {
-      return sourceUrl;
+    if (lower.startsWith('http://') || lower.startsWith('https://')) {
+      return parsed.resolveAgainstUrl(sourceUrl).toAddress();
     }
-    return Uri.file(sourceUrl).toString();
+    var basePath = sourceUrl;
+    if (lower.startsWith('file://')) {
+      basePath = sourceUrl.substring(7);
+    } else if (lower.startsWith('file:/')) {
+      basePath = sourceUrl.substring(5);
+    }
+    final resolved = p.normalize(p.join(p.dirname(basePath), parsed.location));
+    final suffix = parsed.md5 != null
+        ? ';md5;${parsed.md5}'
+        : parsed.md5Url != null
+        ? ';md5;${parsed.md5Url}'
+        : '';
+    return '$resolved$suffix';
   }
 
   @override
