@@ -1,0 +1,88 @@
+name: apple-runtime
+
+on:
+  workflow_dispatch:
+
+jobs:
+  runtime:
+    runs-on: macos-15
+    timeout-minutes: 350
+    steps:
+      - name: Environment
+        run: |
+          uname -a
+          uname -m
+          sw_vers
+          df -h
+          xcodebuild -showsdks | head -20
+      - name: Free disk
+        run: |
+          sudo rm -rf /Users/runner/Library/Android /Users/runner/Library/Caches/Homebrew /Users/runner/.gradle /Library/Developer/CoreSimulator/Images 2>/dev/null || true
+          df -h
+          xcodebuild -version
+      - name: Install build tools
+        run: |
+          brew install autoconf automake libtool cmake ninja pkg-config || true
+          xcrun --sdk iphoneos --show-sdk-path
+      - name: Install JDK 19
+        run: |
+          ARCH=$(uname -m)
+          if [ "$ARCH" = "arm64" ]; then JDK_ARCH=aarch64; else JDK_ARCH=x64; fi
+          curl -fsSL "https://api.adoptium.net/v3/binary/latest/19/ga/mac/$JDK_ARCH/jdk/hotspot/normal/eclipse" -o /tmp/jdk19.tar.gz
+          mkdir -p /tmp/jdk19 && tar -xzf /tmp/jdk19.tar.gz -C /tmp/jdk19 --strip-components=1
+          echo "JAVA_HOME=/tmp/jdk19/Contents/Home" >> "$GITHUB_ENV"
+          echo "/tmp/jdk19/Contents/Home/bin" >> "$GITHUB_PATH"
+      - name: Checkout Yingxia runtime sources
+        uses: actions/checkout@v4
+        with:
+          repository: jo32/tvbox-silicon
+          ref: 685e3ada2a015cd80e857558856f215d6318f959
+          path: yingxia
+          fetch-depth: 1
+      - name: Prepare Maven
+        working-directory: yingxia
+        run: |
+          mkdir -p build/tools
+          curl -fsSL https://archive.apache.org/dist/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.tar.gz -o /tmp/maven.tar.gz
+          tar -xzf /tmp/maven.tar.gz -C build/tools
+          "$JAVA_HOME/bin/java" -version
+          build/tools/apache-maven-3.9.9/bin/mvn -v
+      - name: Build JavaHost
+        working-directory: yingxia
+        run: |
+          export JAVA_HOME=/tmp/jdk19/Contents/Home
+          JOBS=3 Scripts/build-java-host.sh
+          ls -la build/JavaHost | head
+      - name: Build OpenJDK Zero (iOS static libs + host JDK)
+        working-directory: yingxia
+        run: |
+          export JAVA_HOME=/tmp/jdk19/Contents/Home
+          JOBS=3 Scripts/build-apple-jvm.sh ios
+          df -h
+      - name: Build Apple native bindings
+        working-directory: yingxia
+        run: |
+          export JAVA_HOME=/tmp/jdk19/Contents/Home
+          JOBS=3 Scripts/build-apple-native-bindings.sh ios
+          df -h
+      - name: Package Apple runtime (ios)
+        working-directory: yingxia
+        run: |
+          export JAVA_HOME=/tmp/jdk19/Contents/Home
+          JOBS=3 Scripts/package-apple-runtime.sh ios
+          du -sh build/AppleRuntime/iphoneos
+          find build/AppleRuntime/iphoneos -maxdepth 2 | head -30
+      - name: Archive runtime
+        if: success()
+        working-directory: yingxia
+        run: |
+          tar -czf ../apple-runtime-ios.tar.gz -C build/AppleRuntime/iphoneos .
+          ls -lh ../apple-runtime-ios.tar.gz
+          shasum -a 256 ../apple-runtime-ios.tar.gz
+      - name: Upload runtime artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apple-runtime-ios
+          path: apple-runtime-ios.tar.gz
+          retention-days: 7
