@@ -44,7 +44,13 @@ class PlaybackLogStore {
     final sep = Platform.pathSeparator;
     final env = Platform.environment;
     final String base;
-    if (Platform.isWindows) {
+    if (Platform.isIOS) {
+      // iOS 沙盒里 `$HOME/.config` 在「文件」App 看不到；放进 Documents
+      // （Info.plist 已开 UIFileSharingEnabled）后，播放日志与导出件都能在
+      // 我的 iPhone → cjplay 里直接取，排障不用连电脑。
+      final docs = '${Directory.systemTemp.parent.path}${sep}Documents';
+      base = '$docs$sep$_appFolder';
+    } else if (Platform.isWindows) {
       base = '${env['APPDATA'] ?? Directory.current.path}$sep$_appFolder'
           '$sep$_appFolder';
     } else {

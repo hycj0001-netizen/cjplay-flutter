@@ -36,8 +36,12 @@ class IosJarHost extends SourceHost {
           script: '',
           label: 'jar-iOS',
           // 首次加载要现场把 DEX 转成 JVM 类（官方实测大 jar 冷启动数分钟），
-          // Dart 侧超时必须覆盖转换时间；Java 侧 deadline 仍按方法类型下发。
-          callTimeout: const Duration(minutes: 6),
+  // Dart 侧超时必须覆盖首次 DEX→JVM 全量转换：实测 22MB DEX / 1202 类的
+  // fat jar 在桌面 JIT JVM 上转换约 24 秒，iOS 的 OpenJDK Zero 解释执行
+  // 会慢一个数量级（真机反馈常见 5–10 分钟以上）。缓存命中后仅 1–2 秒。
+  // Java 侧 deadline 仍按方法类型下发（home 150s / search 60s / player 90s），
+  // 转换完成后插件执行超过 deadline 仍会由宿主返回超时错误。
+  callTimeout: const Duration(minutes: 20),
         );
 
   final Map<String, ({String jar, String api, String session})> _bindings = {};

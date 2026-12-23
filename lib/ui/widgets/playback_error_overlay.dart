@@ -22,6 +22,7 @@ class PlaybackErrorOverlay extends StatelessWidget {
     this.isLive = false,
     this.onSwitchLine,
     this.onOpenCatPanel,
+    this.onCopyDetails,
     this.retrying = false,
   });
 
@@ -38,6 +39,9 @@ class PlaybackErrorOverlay extends StatelessWidget {
 
   /// 当前源是可启动的猫源时才显示：网盘未登录在这里引导去源的配置网页。
   final VoidCallback? onOpenCatPanel;
+
+  /// 排障用：把 mpv 原始错误与播放地址复制到剪贴板（界面上不直接展示地址）。
+  final VoidCallback? onCopyDetails;
 
   /// 重试请求已经发出、还没结果：按钮改成「正在重试…」并禁掉重复点击。
   final bool retrying;
@@ -101,6 +105,15 @@ class PlaybackErrorOverlay extends StatelessWidget {
                       filled: false,
                       onTap: onOpenCatPanel,
                       key: const ValueKey('playback-cat-panel'),
+                    ),
+                  ],
+                  if (onCopyDetails != null) ...[
+                    const SizedBox(width: 10),
+                    _Action(
+                      label: '复制详情',
+                      filled: false,
+                      onTap: onCopyDetails,
+                      key: const ValueKey('playback-copy-details'),
                     ),
                   ],
                 ],

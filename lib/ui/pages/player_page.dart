@@ -3,7 +3,13 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
-    show DeviceOrientation, LogicalKeyboardKey, SystemChrome, SystemUiMode;
+    show
+        Clipboard,
+        ClipboardData,
+        DeviceOrientation,
+        LogicalKeyboardKey,
+        SystemChrome,
+        SystemUiMode;
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:window_manager/window_manager.dart';
@@ -644,6 +650,14 @@ class _PlayerPageState extends State<PlayerPage> {
   String? _openError;
   bool _retrying = false;
 
+  /// 本次交给 mpv 的是否为去广告清洗代理地址；失败时自动回退直连一次。
+  bool _usingCleaner = false;
+  bool _directFallbackTried = false;
+  bool _fallbackInProgress = false;
+  String? _pendingFallbackError;
+  Timer? _fallbackTimer;
+  String? _lastOpenUrl;
+
   /// AI 播放诊断用的滚动日志：每 5 秒一条真实 tick，加播放器错误。
   /// 同时按需落盘（1.1.9「每次播放单独存一个日志文件」），落盘内容当场脱敏。
   final PlaybackLogBuffer _diagnoseLog = PlaybackLogBuffer();
@@ -1107,9 +1121,10 @@ class _PlayerPageState extends State<PlayerPage> {
     unawaited(_loadDanmaku());
   }
 
-  Future<void> _open() async {
+  Future<void> _open({bool forceDirect = false}) async {
     _openError = null;
     _retrying = true;
+    if (!forceDirect) _directFallbackTried = false;
     // 在任何 await 之前读设置，避免跨 async gap 使用 context。
     final adFilter = StoreScope.of(context).settings.m3u8AdFilter;
     if (mounted) setState(() {});
@@ -1137,14 +1152,19 @@ class _PlayerPageState extends State<PlayerPage> {
       // needs no cleaner and no HTTP headers.
       final local = widget.preloadFile;
       // 1.1.9「去除 m3u8 插播广告」：关掉时把原始 HLS 地址直接交给内核，
-      // 只有开着才走本机 loopback 清洗。默认开，对齐原版。
+      // 只有开着才走本机 loopback 清洗。默认开，对齐原版。清洗路径若在
+      // 出画面之前就报错（部分 iOS 设备上本机 loopback 或清洗请求失败），
+      // `_onPlaybackError` 会自动改拿原始地址直连一次。
+      final useCleaner = local == null && adFilter && !forceDirect;
       final url = local ??
-          (adFilter
+          (useCleaner
               ? await HlsCleanProxy.instance.wrap(
                   widget.url,
                   headers: headers,
                 )
               : widget.url);
+      _usingCleaner = local == null && useCleaner && url != widget.url;
+      _lastOpenUrl = url;
       // `start` is only a hint: mpv applies it while loading and drops it for
       // some HLS streams. The clock verifies the landing and re-issues the seek
       // when it did not take, so this stays a fast path rather than the truth.
@@ -1182,6 +1202,36 @@ class _PlayerPageState extends State<PlayerPage> {
       debugPrint('LcbPlayer: non-fatal player error: $text');
       return;
     }
+    if (_fallbackInProgress) {
+      // 回退直连加载中：旧地址的重复错误先记下，等新地址稳定一会儿再判断。
+      _pendingFallbackError = text;
+      debugPrint('LcbPlayer: error while opening direct fallback: $text');
+      return;
+    }
+    if (_usingCleaner &&
+        !_directFallbackTried &&
+        widget.preloadFile == null &&
+        mounted) {
+      _directFallbackTried = true;
+      _fallbackInProgress = true;
+      _pendingFallbackError = null;
+      debugPrint('LcbPlayer: cleaned URL failed, retry direct: $text');
+      _log('fallback-direct: $text');
+      unawaited(_open(forceDirect: true));
+      _fallbackTimer?.cancel();
+      _fallbackTimer = Timer(const Duration(milliseconds: 900), () {
+        _fallbackInProgress = false;
+        final pending = _pendingFallbackError;
+        _pendingFallbackError = null;
+        if (pending != null &&
+            mounted &&
+            _duration == Duration.zero &&
+            _openError == null) {
+          _onPlaybackError(pending);
+        }
+      });
+      return;
+    }
     if (_openError != null) {
       debugPrint('LcbPlayer: follow-up error (kept the first): $text');
       return;
@@ -1206,6 +1256,20 @@ class _PlayerPageState extends State<PlayerPage> {
 
   void _retryOpen() {
     unawaited(_open());
+  }
+
+  Future<void> _copyPlaybackDiagnostics() async {
+    final lines = <String>[
+      'raw: ${_openError ?? ''}',
+      'widget_url: ${widget.url}',
+      if (_lastOpenUrl != null && _lastOpenUrl != widget.url)
+        'player_url: $_lastOpenUrl',
+      if (widget.headers.isNotEmpty)
+        'headers: ${widget.headers.entries.map((e) => '${e.key}=${e.value}').join(' | ')}',
+      'cleaner: $_usingCleaner directFallback: $_directFallbackTried',
+    ];
+    await Clipboard.setData(ClipboardData(text: lines.join('\n')));
+    if (mounted) _showNotice('错误详情已复制，发给作者即可定位');
   }
 
   /// 网盘线路打不开时，原版把人引到源自己的配置网页确认登录。只有当前源
@@ -2073,6 +2137,8 @@ class _PlayerPageState extends State<PlayerPage> {
 
   @override
   void dispose() {
+    _fallbackTimer?.cancel();
+    _fallbackTimer = null;
     final notice = widget.preloadNotice;
     if (notice != null && _preloadNoticeListener != null) {
       notice.removeListener(_preloadNoticeListener!);
@@ -2265,6 +2331,7 @@ class _PlayerPageState extends State<PlayerPage> {
                 isLive: widget.isLive,
                 retrying: _retrying,
                 onRetry: _retryOpen,
+                onCopyDetails: _copyPlaybackDiagnostics,
                 onOpenCatPanel: _catPanelAction(),
                 onSwitchLine: widget.lines.length > 1 && _tracksAvailable
                     ? _toggleEpisodePanel

@@ -1000,7 +1000,8 @@ class _SettingsPageState extends State<SettingsPage> {
             ready
                 ? '本版已内嵌 OpenJDK Zero + JavaHost（进程内），csp_* JAR 站点直接使用，'
                       '无需下载安装。首次打开某个 JAR 时要在本机把 DEX 转成 JVM 字节码，'
-                      '可能耗时数十秒到数分钟，请稍候等待；同一 JAR 之后复用转换缓存。'
+                      '较大的 JAR 可能耗时数分钟到十余分钟，请耐心等待不要退出；'
+                      '同一 JAR 之后复用转换缓存，再次打开很快。'
                 : '本版安装包未装配内嵌 JVM，csp_* JAR 站点暂用 cjplay-all 全源版。',
           ),
           if (ready)
