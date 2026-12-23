@@ -54,14 +54,17 @@ class IosJvmRuntime {
     return _available!;
   }
 
-  /// 资源是否齐全：Runner.app/JavaHost/host.jar 与 Runner.app/lib/lib/modules
-  /// （jimage）以及 host 的 lib/*.jar。
+  /// 资源是否齐全：Runner.app/JavaHost/host.jar、Runner.app/lib/lib/modules
+  /// （jimage；AppleRuntime 的 java.home 是 Runner.app/lib，故 modules 在
+  /// lib/lib/modules）与 Runner.app/lib/lib/security/cacerts（随 jlink 映像的
+  /// 安全库放在 lib/lib/ 下）。CI 把归档里的 Resources/JavaHost 与
+  /// Resources/lib 原样放进 Runner.app/。
   static bool get assetsPresent {
     final root = resourcePath;
     return File('$root/JavaHost/host.jar').existsSync() &&
         Directory('$root/JavaHost/lib').existsSync() &&
         File('$root/lib/lib/modules').existsSync() &&
-        File('$root/lib/security/cacerts').existsSync();
+        File('$root/lib/lib/security/cacerts').existsSync();
   }
 
   /// 发一个 InProcessHost 请求 JSON，返回 AppleRuntime 的应答 JSON 字符串。
@@ -77,7 +80,7 @@ class IosJvmRuntime {
     }
     if (!assetsPresent) {
       throw const SourceHostException(
-        '缺少内嵌 JVM 资源：Runner.app/JavaHost 或 Runner.app/lib（lib/modules、security/cacerts）不完整',
+        '缺少内嵌 JVM 资源：Runner.app/JavaHost 或 Runner.app/lib（lib/lib/modules、lib/lib/security/cacerts）不完整',
       );
     }
     final root = resourcePath;

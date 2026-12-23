@@ -128,12 +128,15 @@ jobs:
           test -f "$R/JavaHost/host.jar"
           test -f "$R/JavaHost/apple-bindings.jar"
           test -f "$R/lib/lib/modules"
-          test -f "$R/lib/security/cacerts"
+          test -f "$R/lib/lib/security/cacerts"
+          test -f "$R/lib/lib/tzdb.dat"
+          test -f "$R/lib/conf/security/java.security"
           rm -rf "$APP/JavaHost" "$APP/lib"
           cp -R "$R/JavaHost" "$APP/JavaHost"
           cp -R "$R/lib" "$APP/lib"
           test -f "$APP/JavaHost/host.jar"
           test -f "$APP/lib/lib/modules"
+          test -f "$APP/lib/lib/security/cacerts"
           ls "$APP/JavaHost" | head
           ls "$APP/lib" | head
           du -sh "$APP/JavaHost" "$APP/lib"
