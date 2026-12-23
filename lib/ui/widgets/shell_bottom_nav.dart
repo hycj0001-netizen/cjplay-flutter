@@ -1,5 +1,8 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 
+import '../../core/theme.dart';
 import '../../core/nav.dart';
 import '../../models/models.dart';
 import '../../services/ui_locale.dart';
@@ -36,6 +39,8 @@ class ShellBottomNav extends StatelessWidget {
     required this.onSelect,
     this.order,
     this.enabled,
+    this.onSearch,
+    this.searchSelected = false,
   });
 
   final LcbPage current;
@@ -43,20 +48,266 @@ class ShellBottomNav extends StatelessWidget {
   final List<int>? order;
   final Map<String, Object?>? enabled;
 
+  /// Arcane mod 手机底栏最右侧的独立圆形搜索钮；为 null 时不渲染。
+  final VoidCallback? onSearch;
+
+  /// 搜索页已打开时圆钮高亮（动作与头部搜索入口一致）。
+  final bool searchSelected;
+
   @override
   Widget build(BuildContext context) {
     final items = shellNavItems(order, enabled);
-    final selected = items.indexWhere((item) => item.$3 == current);
     return ValueListenableBuilder<int>(
       valueListenable: UiLocale.revision,
-      builder: (context, _, __) => NavigationBar(
-        key: const ValueKey('shell-bottom-nav'),
-        selectedIndex: selected < 0 ? 0 : selected,
-        onDestinationSelected: (index) => onSelect(items[index].$3),
-        destinations: [
-          for (final (icon, label, _) in items)
-            NavigationDestination(icon: Icon(icon), label: UiLocale.tr(label)),
+      builder: (context, _, __) {
+        final dark = LcbColors.isDark;
+        final bottomInset = MediaQuery.paddingOf(context).bottom;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(14, 4, 14, 10 + bottomInset),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: _GlassPill(
+                  key: const ValueKey('shell-bottom-nav'),
+                  dark: dark,
+                  child: Row(
+                    children: [
+                      for (final (icon, label, page) in items)
+                        Expanded(
+                          child: _ArcaneNavItem(
+                            caretPage: page,
+                            icon: icon,
+                            label: UiLocale.tr(label),
+                            selected: page == current,
+                            dark: dark,
+                            onTap: () => onSelect(page),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              if (onSearch != null) ...[
+                const SizedBox(width: 12),
+                _SearchBubble(
+                  dark: dark,
+                  selected: searchSelected,
+                  onTap: onSearch!,
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 半透明磨砂胶囊底：对应 Arcane mod 手机底栏的玻璃胶囊（白底/深色底自适应）。
+class _GlassPill extends StatelessWidget {
+  const _GlassPill({super.key, required this.dark, required this.child});
+
+  final bool dark;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(32);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: [
+          BoxShadow(
+            color: dark ? const Color(0x66000000) : const Color(0x2632465E),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
+          ),
         ],
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          child: Container(
+            height: 64,
+            decoration: BoxDecoration(
+              borderRadius: radius,
+              border: Border.all(
+                color: dark
+                    ? const Color(0x33FFFFFF)
+                    : const Color(0xD9FFFFFF),
+                width: 1,
+              ),
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: dark
+                    ? const [Color(0xE6262B36), Color(0xD9181C25)]
+                    : const [Color(0xF7FFFFFF), Color(0xE8EDF2FA)],
+              ),
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ArcaneNavItem extends StatelessWidget {
+  const _ArcaneNavItem({
+    required this.caretPage,
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.dark,
+    required this.onTap,
+  });
+
+  final LcbPage caretPage;
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final bool dark;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final activeColor = dark ? const Color(0xFFF1F5FB) : const Color(0xFF23364D);
+    final idleColor = dark ? const Color(0xB8C9D2E0) : const Color(0xFF667586);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          key: ValueKey('shell-nav-item-${caretPage.name}'),
+          borderRadius: BorderRadius.circular(28),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 5),
+            child: AnimatedContainer(
+              key: selected
+                  ? ValueKey('shell-nav-selected-${caretPage.name}')
+                  : null,
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOut,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(27),
+                color: selected
+                    ? (dark
+                        ? const Color(0x2EFFFFFF)
+                        : const Color(0xB8E2E9F2))
+                    : Colors.transparent,
+                border: selected
+                    ? Border.all(
+                        color: dark
+                            ? const Color(0x3DFFFFFF)
+                            : const Color(0xD9FFFFFF),
+                        width: 1,
+                      )
+                    : null,
+              ),
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      icon,
+                      size: 22,
+                      color: selected ? activeColor : idleColor,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: 11,
+                        height: 1.15,
+                        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                        color: selected ? activeColor : idleColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Arcane mod 手机端的圆形搜索钮：与胶囊底栏并排、独立阴影与圆形高光。
+class _SearchBubble extends StatelessWidget {
+  const _SearchBubble({
+    required this.dark,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final bool dark;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final iconColor = dark ? const Color(0xFFF1F5FB) : const Color(0xFF23364D);
+    return Semantics(
+      button: true,
+      label: '搜索',
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          boxShadow: [
+            BoxShadow(
+              color: dark ? const Color(0x66000000) : const Color(0x2632465E),
+              blurRadius: 22,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: ClipOval(
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+            child: Container(
+              width: 58,
+              height: 58,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: selected
+                      ? (dark ? const Color(0x99FFFFFF) : const Color(0xFFFFFFFF))
+                      : (dark
+                            ? const Color(0x33FFFFFF)
+                            : const Color(0xD9FFFFFF)),
+                  width: selected ? 1.5 : 1,
+                ),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: dark
+                      ? const [Color(0xE62A2F3A), Color(0xD9171B24)]
+                      : const [Color(0xF7FFFFFF), Color(0xE8EDF2FA)],
+                ),
+              ),
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  key: const ValueKey('shell-search-fab'),
+                  customBorder: const CircleBorder(),
+                  onTap: onTap,
+                  child: Icon(Icons.search, size: 26, color: iconColor),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

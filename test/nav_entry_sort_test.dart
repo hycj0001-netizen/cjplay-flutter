@@ -135,16 +135,19 @@ void main() {
       ),
     ));
 
-    final bar = tester.widget<NavigationBar>(find.byType(NavigationBar));
-    expect(bar.destinations.length, 3);
     // 被隐藏的「我的」不渲染；顺序按配置 设置/首页/资源。
+    expect(
+      find.byKey(const ValueKey('shell-nav-item-mine')),
+      findsNothing,
+    );
     expect(find.text('我的'), findsNothing);
     expect(find.text('设置'), findsOneWidget);
     expect(find.text('首页'), findsOneWidget);
     expect(find.text('资源'), findsOneWidget);
 
     // 点第 0 个 destination 真实回到「设置」页，而不是写死的首项。
-    bar.onDestinationSelected!(0);
+    await tester.tap(find.byKey(const ValueKey('shell-nav-item-settings')));
+    await tester.pump();
     expect(picked, LcbPage.settings);
   });
 

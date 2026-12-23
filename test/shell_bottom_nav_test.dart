@@ -50,11 +50,38 @@ void main() {
 
     final nav = find.byKey(const ValueKey('shell-bottom-nav'));
     expect(nav, findsOneWidget);
-    expect(tester.widget<NavigationBar>(nav).selectedIndex, 2);
+    // Arcane 对齐的玻璃胶囊底栏：当前页在胶囊内有高亮选中态。
+    expect(
+      find.byKey(const ValueKey('shell-nav-selected-mine')),
+      findsOneWidget,
+    );
 
-    await tester.tap(find.widgetWithText(NavigationDestination, '资源'));
+    await tester.tap(find.byKey(const ValueKey('shell-nav-item-resources')));
     await tester.pumpAndSettle();
     expect(picked, LcbPage.resources);
+  });
+
+  testWidgets('底栏右侧圆形搜索钮与胶囊并排，点击回调', (tester) async {
+    var searched = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Column(
+          children: [
+            const Spacer(),
+            ShellBottomNav(
+              current: LcbPage.home,
+              onSelect: (_) {},
+              onSearch: () => searched++,
+            ),
+          ],
+        ),
+      ),
+    ));
+    expect(find.byKey(const ValueKey('shell-search-fab')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('shell-search-fab')));
+    await tester.pump();
+    expect(searched, 1);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('compact shell layout has no overflow on a phone viewport',
@@ -113,13 +140,13 @@ void main() {
 
     // Walk every destination: each page has its own header controls, and a
     // fixed-width row on any one of them would reintroduce the overflow.
-    for (final label in ['资源', '我的', '设置', '首页']) {
-      await tester.tap(find.widgetWithText(NavigationDestination, label));
+    for (final page in ['resources', 'mine', 'settings', 'home']) {
+      await tester.tap(find.byKey(ValueKey('shell-nav-item-$page')));
       await tester.pumpAndSettle();
       expect(
         tester.takeException(),
         isNull,
-        reason: '$label 页在窄屏下布局溢出',
+        reason: '$page 页在窄屏下布局溢出',
       );
     }
   });

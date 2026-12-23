@@ -49,7 +49,9 @@ void main() {
     final navTop = tester.getTopLeft(
       find.byKey(const ValueKey('shell-bottom-nav')),
     ).dy;
-    expect(navTop - rect.bottom, 24.0);
+    // 底栏是 Arcane 风格悬浮胶囊：胶囊顶在 widget 顶下 4px（顶部留白），
+    // 悬浮按钮与 widget 顶保持原来的 24，因此到胶囊顶为 28。
+    expect(navTop - rect.bottom, 28.0);
     // 顶栏 ⊞ 在手机端仍然隐藏，避免两处重复入口。
     expect(find.byKey(const ValueKey('home-category-button')), findsNothing);
     expect(tester.takeException(), isNull);

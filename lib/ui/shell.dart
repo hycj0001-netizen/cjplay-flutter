@@ -1608,6 +1608,8 @@ class _ShellState extends State<Shell> {
                                   onSelect: _select,
                                   order: _store.settings.navOrder,
                                   enabled: _store.settings.extra,
+                                  onSearch: _openSearch,
+                                  searchSelected: _search.isOpen,
                                 ),
                             ],
                           ),
