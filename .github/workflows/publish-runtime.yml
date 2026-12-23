@@ -1,0 +1,28 @@
+name: publish-runtime
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Download AppleRuntime artifact and publish release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json"             "https://api.github.com/repos/hycj0001-netizen/cjplay-flutter/actions/artifacts/17620717796/zip"             -o dist/artifact.zip
+          unzip -o dist/artifact.zip -d dist
+          ls -lh dist
+          test -f dist/apple-runtime-ios.tar.gz
+          tar -tzf dist/apple-runtime-ios.tar.gz | head -30
+          gh release create runtime-ios-v1 dist/apple-runtime-ios.tar.gz             --title "AppleRuntime iOS v1 (OpenJDK Zero + JavaHost)"             --notes "Built by apple-runtime workflow run 51230754639 from GPL-3.0 Yingxia sources (jo32/tvbox-silicon). Contains libTVAppleRuntime.a, include/, Resources/{JavaHost,lib}."             || gh release upload runtime-ios-v1 dist/apple-runtime-ios.tar.gz --clobber
