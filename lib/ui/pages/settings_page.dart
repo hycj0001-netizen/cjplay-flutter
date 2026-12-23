@@ -38,6 +38,7 @@ import '../../services/data_locale.dart';
 import '../../services/ui_locale.dart';
 import '../../services/icon_packs.dart';
 import '../../services/image_cache_stats.dart';
+import '../../services/ios_jvm_runtime.dart';
 import '../../services/local_script_store.dart' show appDataRoot;
 import '../../services/node_channel.dart';
 import '../../services/node_release.dart';
@@ -765,11 +766,24 @@ class _SettingsPageState extends State<SettingsPage> {
               icon: CupertinoIcons.cube_box_fill,
               color: LcbColors.sysViolet,
               title: '第三方环境插件配置',
-              subtitle: lcbIsMobilePlatform
+              subtitle: detectLcbPlatform() == LcbPlatform.ios
+                  ? 'Node.js / JVM 运行环境'
+                  : lcbIsMobilePlatform
                   ? 'Node.js 运行环境'
                   : 'TVBox 兼容环境',
-              valueListenable: tvboxController.status,
-              valueResolver: () => tvboxPluginStatusLabel(tvboxController.status.value),
+              // iOS 包内嵌 NodeMobile 与 OpenJDK Zero + JavaHost，不经过 Android
+              // 的 TVBox 兼容环境 MethodChannel，状态不能沿用探测结果。
+              value: detectLcbPlatform() == LcbPlatform.ios
+                  ? (IosJvmRuntime.available && IosJvmRuntime.assetsPresent
+                        ? '就绪'
+                        : '部分就绪')
+                  : null,
+              valueListenable: detectLcbPlatform() == LcbPlatform.ios
+                  ? null
+                  : tvboxController.status,
+              valueResolver: detectLcbPlatform() == LcbPlatform.ios
+                  ? null
+                  : () => tvboxPluginStatusLabel(tvboxController.status.value),
               onTap: () => _open(lcbThirdPartyEnvSub),
             ),
           ],
@@ -930,6 +944,16 @@ class _SettingsPageState extends State<SettingsPage> {
           );
         }
         return [const _NodeRuntimeSection()];
+      case 'JVM 运行环境':
+        final ready = IosJvmRuntime.available && IosJvmRuntime.assetsPresent;
+        return _infoRows(
+          'JVM 运行环境（csp_* JAR）',
+          ready
+              ? '本版已内嵌 OpenJDK Zero + JavaHost（进程内），csp_* JAR 站点直接使用，'
+                    '无需下载安装。首次打开某个 JAR 时要在本机把 DEX 转成 JVM 字节码，'
+                    '可能耗时数十秒到数分钟，请稍候等待；同一 JAR 之后复用转换缓存。'
+              : '本版安装包未装配内嵌 JVM，csp_* JAR 站点暂用 cjplay-all 全源版。',
+        );
       // 入口已隐藏，但子页保留：后续补齐磁力 / PHP 运行时后直接放开入口即可。
       case '磁力播放':
         return _infoRows(
@@ -971,11 +995,34 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 兼容环境入口卡。
   List<Widget> _envPluginRows() {
     if (detectLcbPlatform() == LcbPlatform.ios) {
-      return _infoRows(
-        'Node.js 运行环境',
-        '本版已内嵌 Node.js 18.20.4（NodeMobile，进程内）。'
-        'TVBox .js 站点与猫源直接使用，无需下载安装。',
-      );
+      final jvmReady = IosJvmRuntime.available && IosJvmRuntime.assetsPresent;
+      return [
+        _Group(
+          rows: [
+            _Row(
+              icon: Icons.developer_board,
+              color: LcbColors.sysGreen,
+              title: 'Node.js 运行环境',
+              subtitle: '已内嵌 Node.js 18.20.4（NodeMobile，进程内）；TVBox .js 站点与猫源直接使用',
+              subtitleMaxLines: 2,
+              value: '就绪',
+              onTap: () => _open('Node.js 运行环境'),
+            ),
+            _Row(
+              icon: Icons.coffee,
+              color: LcbColors.sysOrange,
+              title: 'JVM 运行环境',
+              subtitle: jvmReady
+                  ? '已内嵌 OpenJDK Zero + JavaHost（进程内）；csp_* JAR 站点直接使用，首次加载需转换 DEX'
+                  : '未装配内嵌 JVM；csp_* JAR 站点暂用 cjplay-all 全源版',
+              subtitleMaxLines: 2,
+              value: jvmReady ? '就绪' : '未装配',
+              onTap: () => _open('JVM 运行环境'),
+            ),
+          ],
+        ),
+        const _Note('本版 iOS：Node.js（NodeMobile）与 JVM（OpenJDK Zero + JavaHost）都随安装包内嵌，无需另行安装。'),
+      ];
     }
     const notInstalled = '未安装';
     return [
