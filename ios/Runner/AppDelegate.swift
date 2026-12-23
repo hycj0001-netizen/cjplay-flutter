@@ -18,12 +18,14 @@ import UniformTypeIdentifiers
     // [cjplay fork] iOS 系统文件选择器只提供选文件（file_selector_ios 未实现
     // getDirectoryPath）。「导入文件夹里的源」走这里：原生 UIDocumentPicker
     // 选一个文件夹，整份复制到 App 临时目录后把路径交回 Dart 的 importDirectory。
-    let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "CjplayFolderPicker")
+    guard let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "CjplayFolderPicker") else {
+      return
+    }
     let channel = FlutterMethodChannel(
       name: "cjplay/folder_picker",
       binaryMessenger: registrar.messenger()
     )
-    channel.setMethodCallHandler { [weak self] call, result in
+    channel.setMethodCallHandler { [weak self] (call: FlutterMethodCall, result: @escaping FlutterResult) in
       guard let self = self else { result(nil); return }
       guard call.method == "pick" else { result(FlutterMethodNotImplemented); return }
       DispatchQueue.main.async {
