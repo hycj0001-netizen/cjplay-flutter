@@ -38,7 +38,9 @@ import '../../services/data_locale.dart';
 import '../../services/ui_locale.dart';
 import '../../services/icon_packs.dart';
 import '../../services/image_cache_stats.dart';
+import '../../services/ios_cat_host.dart';
 import '../../services/ios_jvm_runtime.dart';
+import '../../services/ios_node_runtime.dart';
 import '../../services/local_script_store.dart' show appDataRoot;
 import '../../services/node_channel.dart';
 import '../../services/node_release.dart';
@@ -174,6 +176,11 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _jvmTesting = false;
   String? _jvmTestResult;
   bool _jvmTestOk = false;
+
+  // 「Node.js 运行环境 → Node.js 启动自检」的本页状态。
+  bool _nodeTesting = false;
+  String? _nodeTestResult;
+  bool _nodeTestOk = false;
 
   LcbPageHeader? _headerController;
   bool _initialSubApplied = false;
@@ -779,10 +786,13 @@ class _SettingsPageState extends State<SettingsPage> {
               // iOS 包内嵌 NodeMobile 与 OpenJDK Zero + JavaHost，不经过 Android
               // 的 TVBox 兼容环境 MethodChannel，状态不能沿用探测结果。
               value: detectLcbPlatform() == LcbPlatform.ios
-                  ? (_jvmTesting
+                  ? (_jvmTesting || _nodeTesting
                         ? '检测中'
-                        : _jvmTestResult != null
-                        ? (_jvmTestOk ? '自检通过' : '自检失败')
+                        : (_jvmTestResult != null && !_jvmTestOk) ||
+                              (_nodeTestResult != null && !_nodeTestOk)
+                        ? '自检失败'
+                        : (_jvmTestOk || _nodeTestOk)
+                        ? '自检通过'
                         : IosJvmRuntime.available && IosJvmRuntime.assetsPresent
                         ? '就绪'
                         : '部分就绪')
@@ -946,11 +956,33 @@ class _SettingsPageState extends State<SettingsPage> {
         ];
       case 'Node.js 运行环境':
         if (detectLcbPlatform() == LcbPlatform.ios) {
-          return _infoRows(
-            'Node.js 运行环境',
-            '本版已内嵌 Node.js 18.20.4（NodeMobile，进程内）。'
-            'TVBox .js 站点与猫源直接使用，无需下载安装。',
-          );
+          return [
+            ..._infoRows(
+              'Node.js 运行环境',
+              '本版已内嵌 Node.js 18.20.4（NodeMobile，进程内）。'
+              'TVBox .js 站点与猫源直接使用，无需下载安装。',
+            ),
+            _Group(
+              rows: [
+                _Row(
+                  icon: Icons.network_check,
+                  color: LcbColors.sysTeal,
+                  title: 'Node.js 启动自检',
+                  subtitle: _nodeTesting
+                      ? '正在启动内嵌 NodeMobile（Node.js 18.20.4），首次可能需要几秒…'
+                      : (_nodeTestResult ??
+                            '点一下验证内嵌 Node.js 与猫源控制口能否启动；会常驻同一个 Node 进程'),
+                  subtitleMaxLines: 3,
+                  value: _nodeTesting
+                      ? '检测中'
+                      : (_nodeTestResult == null
+                            ? '开始'
+                            : (_nodeTestOk ? '正常' : '失败')),
+                  onTap: _nodeTesting ? null : _runNodeSelfTest,
+                ),
+              ],
+            ),
+          ];
         }
         return [const _NodeRuntimeSection()];
       case 'JVM 运行环境':
@@ -1038,6 +1070,42 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  Future<void> _runNodeSelfTest() async {
+    if (_nodeTesting) return;
+    setState(() {
+      _nodeTesting = true;
+      _nodeTestResult = null;
+    });
+    try {
+      final dataDir = '${appDataRoot()}${Platform.pathSeparator}jssrc';
+      final nodeMessage = await IosNodeRuntime.selfTest(dataDir);
+      String catMessage;
+      try {
+        final cat = IosCatHost(jsDataDir: dataDir);
+        await cat.start();
+        catMessage = '猫源宿主控制口就绪';
+      } on Object catch (error) {
+        catMessage = '猫源宿主未就绪：$error';
+      }
+      final message = '$nodeMessage；$catMessage';
+      if (!mounted) return;
+      setState(() {
+        _nodeTestOk = !catMessage.startsWith('猫源宿主未就绪');
+        _nodeTestResult = message;
+      });
+      _toast(message);
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _nodeTestOk = false;
+        _nodeTestResult = 'Node.js 启动失败：$error';
+      });
+      _toast('Node.js 启动失败：$error');
+    } finally {
+      if (mounted) setState(() => _nodeTesting = false);
+    }
+  }
+
   List<Widget> _infoRows(String title, String note) => [
     _Group(
       rows: [
@@ -1063,7 +1131,11 @@ class _SettingsPageState extends State<SettingsPage> {
               title: 'Node.js 运行环境',
               subtitle: '已内嵌 Node.js 18.20.4（NodeMobile，进程内）；TVBox .js 站点与猫源直接使用',
               subtitleMaxLines: 2,
-              value: '就绪',
+              value: _nodeTesting
+                  ? '检测中'
+                  : _nodeTestResult != null
+                  ? (_nodeTestOk ? '正常' : '失败')
+                  : '就绪',
               onTap: () => _open('Node.js 运行环境'),
             ),
             _Row(
@@ -1074,7 +1146,13 @@ class _SettingsPageState extends State<SettingsPage> {
                   ? '已内嵌 OpenJDK Zero + JavaHost（进程内）；csp_* JAR 站点直接使用，首次加载需转换 DEX'
                   : '未装配内嵌 JVM；csp_* JAR 站点暂用 cjplay-all 全源版',
               subtitleMaxLines: 2,
-              value: jvmReady ? '就绪' : '未装配',
+              value: _jvmTesting
+                  ? '检测中'
+                  : _jvmTestResult != null
+                  ? (_jvmTestOk ? '正常' : '失败')
+                  : jvmReady
+                  ? '就绪'
+                  : '未装配',
               onTap: () => _open('JVM 运行环境'),
             ),
           ],

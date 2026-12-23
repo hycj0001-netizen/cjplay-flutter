@@ -41,6 +41,24 @@ class IosNodeRuntime {
   /// 供 [IosCatHost] 触发的首次启动（与 IosJsHost 共用同一个 Node 进程）。
   static Future<void> ensureStarted(String dataDir) => _ensureStarted(dataDir);
 
+  /// 真启动 NodeMobile 并完成一次 `js_site_host` 的 ping，返回版本摘要。
+  /// 供设置页「Node.js 启动自检」使用：不导入任何源也能确认 Node 18.20.4
+  /// 宿主能否在本机启动；成功后 .js 站点与猫源复用同一个常驻 Node 进程。
+  static Future<String> selfTest(String dataDir) async {
+    await _ensureStarted(dataDir);
+    final host = IosJsHost(dataDir);
+    final reply = await host._dispatch(
+      'ping',
+      {},
+      timeout: const Duration(seconds: 25),
+    );
+    final version = '${reply['result'] ?? ''}'.trim();
+    if (version.isEmpty) {
+      throw const SourceHostException('内嵌 Node.js 宿主没有返回版本号');
+    }
+    return '内嵌 Node.js 宿主启动正常：$version';
+  }
+
   static String get _appDir => File(Platform.resolvedExecutable).parent.path;
 
   /// 首次调用启动 NodeMobile；后续直接复用已监听的端口。
