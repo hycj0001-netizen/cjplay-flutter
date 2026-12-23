@@ -226,6 +226,12 @@ class SourceHost {
   /// existing host and test fake to grow the same parameter.
   void bind(String key, {String jar = '', String api = ''}) {}
 
+  /// Associates extra origin metadata with [key] for hosts that forward it to
+  /// the runtime — the iOS embedded JVM exposes it as
+  /// `HostDatabase.subscription` for guards/plugins that read the loaded
+  /// subscription address. Script and remote hosts keep the default no-op.
+  void bindOrigin(String key, {String subscription = ''}) {}
+
   /// Drops the source instance so the next call re-runs its `init`.
   Future<void> release(String key) async {
     if (_process == null) return;

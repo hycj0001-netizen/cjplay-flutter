@@ -380,7 +380,10 @@ class ScriptRuntime implements ScriptSources {
     final api = site.api.trim();
     final existing = _sources[key];
     if (existing != null && existing.path == path && existing.api == api) {
-      if (jarSite) host.bind(key, jar: path, api: api);
+      if (jarSite) {
+        host.bind(key, jar: path, api: api);
+        host.bindOrigin(key, subscription: source.url.trim());
+      }
       _activeHost = host;
       return existing;
     }
@@ -388,7 +391,10 @@ class ScriptRuntime implements ScriptSources {
     // the old one, so release it first. Binding before releasing would lose
     // the new api: both jar hosts drop their Dart-side binding in [release].
     if (existing != null) await existing.host.release(key);
-    if (jarSite) host.bind(key, jar: path, api: api);
+    if (jarSite) {
+      host.bind(key, jar: path, api: api);
+      host.bindOrigin(key, subscription: source.url.trim());
+    }
 
     final created = TvBoxSource(
       host: host,

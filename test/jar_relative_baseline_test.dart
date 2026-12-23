@@ -13,11 +13,17 @@ class _RecordingJarHost extends SourceHost {
 
   String? boundJar;
   String? boundApi;
+  String? originSubscription;
 
   @override
   void bind(String key, {String jar = '', String api = ''}) {
     boundJar = jar;
     boundApi = api;
+  }
+
+  @override
+  void bindOrigin(String key, {String subscription = ''}) {
+    originSubscription = subscription;
   }
 
   @override
@@ -74,6 +80,7 @@ void main() {
     expect(result, isNotNull);
     expect(host.boundJar, '${p.join(dir, 'spider.jar')};md5;$_digest');
     expect(host.boundApi, 'csp_Demo');
+    expect(host.originSubscription, p.join(dir, 'config.json'));
   });
 
   test('订阅刷新失败时相对 spider 快照按订阅 URL 解析为绝对地址', () async {
@@ -95,5 +102,6 @@ void main() {
       host.boundJar,
       'https://example.com/sub/spider.jar;md5;$_digest',
     );
+    expect(host.originSubscription, 'https://example.com/sub/config.json');
   });
 }

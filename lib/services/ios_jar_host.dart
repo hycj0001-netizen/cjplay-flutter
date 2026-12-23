@@ -42,6 +42,7 @@ class IosJarHost extends SourceHost {
 
   final Map<String, ({String jar, String api, String session})> _bindings = {};
   final Map<String, ({String jar, String api})> _issued = {};
+  final Map<String, String> _origins = {};
   int _generation = 0;
   bool _started = false;
 
@@ -68,6 +69,11 @@ class IosJarHost extends SourceHost {
     }
     _issued[key] = (jar: jar, api: api);
     _bindings[key] = (jar: jar, api: api, session: session);
+  }
+
+  @override
+  void bindOrigin(String key, {String subscription = ''}) {
+    _origins[key] = subscription.trim();
   }
 
   @override
@@ -143,7 +149,9 @@ class IosJarHost extends SourceHost {
       'api': api,
       'key': key,
       'ext': ext,
-      'subscription': '',
+      // 真实订阅地址：Java 侧作为 HostDatabase.subscription，部分校验/插件
+      // 会读取“用户当前加载的订阅地址”；拿不到时为 ''。
+      'subscription': _origins[key] ?? '',
       // cloudAccounts 是可选的账号 JSON 文件路径；cjplay-flutter 没有独立账号
       // 仓库时不能传空串（Java 侧会 Path.of("")），干脆不带这个键。
       'params': params,
@@ -190,6 +198,7 @@ class IosJarHost extends SourceHost {
   @override
   Future<void> release(String key) async {
     _bindings.remove(key);
+    _origins.remove(key);
     // _issued 保留：JVM 侧会话按 LRU 自动回收、没有 unload 动词，下次同一 key
     // 换 jar/api 时靠 _issued 比较换新 session 代际。
   }
@@ -212,6 +221,7 @@ class IosJarHost extends SourceHost {
     _started = false;
     _bindings.clear();
     _issued.clear();
+    _origins.clear();
     // JVM 进程内只能创建一次，常驻到 App 退出。
   }
 
