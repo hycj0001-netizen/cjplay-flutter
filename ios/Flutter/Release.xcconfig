@@ -1,1 +1,8 @@
 #include "Generated.xcconfig"
+
+// [cjplay fork] Embedded AppleRuntime (OpenJDK Zero + JavaHost, from GPL-3.0
+// Yingxia) for on-device csp_* JAR spiders. CI stages the runtime archive into
+// ios/vendor/AppleRuntime/runtime and compiles AppleRuntime.m into
+// libCjplayRuntimeBridge.a before the Xcode build; Dart FFI looks up the
+// exported TVAppleRuntimeRequest symbol (-Wl,-export_dynamic).
+OTHER_LDFLAGS=$(inherited) -Wl,-force_load,$(PROJECT_DIR)/vendor/AppleRuntime/runtime/lib/libCjplayRuntimeBridge.a -Wl,-force_load,$(PROJECT_DIR)/vendor/AppleRuntime/runtime/lib/libTVAppleRuntime.a -Wl,-export_dynamic -lc++ -lz -liconv -framework Security -framework CoreGraphics

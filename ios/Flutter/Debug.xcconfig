@@ -1,1 +1,5 @@
 #include "Generated.xcconfig"
+
+// [cjplay fork] Embedded AppleRuntime (OpenJDK Zero + JavaHost) for csp_* JAR
+// spiders; see Release.xcconfig.
+OTHER_LDFLAGS=$(inherited) -Wl,-force_load,$(PROJECT_DIR)/vendor/AppleRuntime/runtime/lib/libCjplayRuntimeBridge.a -Wl,-force_load,$(PROJECT_DIR)/vendor/AppleRuntime/runtime/lib/libTVAppleRuntime.a -Wl,-export_dynamic -lc++ -lz -liconv -framework Security -framework CoreGraphics

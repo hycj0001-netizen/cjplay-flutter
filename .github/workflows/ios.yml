@@ -23,6 +23,26 @@ jobs:
           xcodebuild -version
           pod --version || true
 
+      - name: Stage AppleRuntime (embedded JVM for csp_* JAR)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p ios/vendor/AppleRuntime/runtime
+          gh release download runtime-ios-v1 -R "$GITHUB_REPOSITORY" -p apple-runtime-ios.tar.gz -O /tmp/apple-runtime-ios.tar.gz --clobber
+          tar -xzf /tmp/apple-runtime-ios.tar.gz -C ios/vendor/AppleRuntime/runtime
+          test -f ios/vendor/AppleRuntime/runtime/lib/libTVAppleRuntime.a
+          test -f ios/vendor/AppleRuntime/runtime/Resources/JavaHost/host.jar
+          test -f ios/vendor/AppleRuntime/runtime/include/jni.h
+          test -f ios/vendor/AppleRuntime/src/AppleRuntime.m
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos clang -fobjc-arc -arch arm64 -miphoneos-version-min=17.0 -isysroot "$SDK" \
+            -I ios/vendor/AppleRuntime/runtime/include \
+            -c ios/vendor/AppleRuntime/src/AppleRuntime.m -o /tmp/AppleRuntime.o
+          xcrun --sdk iphoneos libtool -static -o ios/vendor/AppleRuntime/runtime/lib/libCjplayRuntimeBridge.a /tmp/AppleRuntime.o
+          ls -lh ios/vendor/AppleRuntime/runtime/lib
+          du -sh ios/vendor/AppleRuntime/runtime/Resources
+
       - name: Install Flutter 3.44.9
         run: |
           set -euo pipefail
@@ -99,6 +119,24 @@ jobs:
           test -f "$APP/nodehost/cat_host.js"
           ls "$APP/nodehost"
           du -sh "$APP/Frameworks/NodeMobile.framework" "$APP/nodehost"
+
+      - name: Bundle iOS AppleRuntime resources (JavaHost + JVM lib/modules)
+        run: |
+          set -euo pipefail
+          APP="build/ios/iphoneos/Runner.app"
+          R="ios/vendor/AppleRuntime/runtime/Resources"
+          test -f "$R/JavaHost/host.jar"
+          test -f "$R/JavaHost/apple-bindings.jar"
+          test -f "$R/lib/lib/modules"
+          test -f "$R/lib/security/cacerts"
+          rm -rf "$APP/JavaHost" "$APP/lib"
+          cp -R "$R/JavaHost" "$APP/JavaHost"
+          cp -R "$R/lib" "$APP/lib"
+          test -f "$APP/JavaHost/host.jar"
+          test -f "$APP/lib/lib/modules"
+          ls "$APP/JavaHost" | head
+          ls "$APP/lib" | head
+          du -sh "$APP/JavaHost" "$APP/lib"
 
       - name: Package unsigned Runner.app as IPA
         if: success()
