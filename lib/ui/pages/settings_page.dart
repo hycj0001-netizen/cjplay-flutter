@@ -347,6 +347,7 @@ class _SettingsPageState extends State<SettingsPage> {
     '媒体徽章': '媒体徽章',
     '站源管理': '站源管理',
     'TMDB 设置': 'TMDB',
+    '直播管理': '直播管理',
     '账号管理': '账号管理',
     'AI 大模型': 'AI 大模型',
     'TV友好功能': 'TV友好功能',
@@ -408,6 +409,7 @@ class _SettingsPageState extends State<SettingsPage> {
     '账号管理',
     'AI 大模型',
     '站源管理',
+    '直播管理',
   ];
 
   ({int files, int bytes}) _preloadStats = (files: 0, bytes: 0);
@@ -566,7 +568,7 @@ class _SettingsPageState extends State<SettingsPage> {
         icon: CupertinoIcons.plus,
         action: _importBadgePack,
       );
-    } else if (sub == '站源管理') {
+    } else if (sub == '站源管理' || sub == '直播管理') {
       header.setExtraAction(
         icon: CupertinoIcons.plus,
         action: () => showAddSourceMenu(context),
@@ -714,6 +716,15 @@ class _SettingsPageState extends State<SettingsPage> {
               subtitle: 'TMDB 接口密钥与语言',
               value: store.settings.tmdbApiKey.isEmpty ? '未设置' : '已设置',
               onTap: () => _open('TMDB'),
+            ),
+            _Row(
+              icon: CupertinoIcons.tv_fill,
+              color: LcbColors.sysGreen,
+              title: '直播管理',
+              subtitle: '直播源与频道数量',
+              value:
+                  '${store.sources.where((source) => source.type == 'live').length} 个直播源',
+              onTap: () => _open('直播管理'),
             ),
           ],
         ),
@@ -900,39 +911,70 @@ class _SettingsPageState extends State<SettingsPage> {
     final pythonCount = store.sources.where((s) => s.type == 'py').length;
     return [
       const _GroupLabel('站源类型'),
-      _Group(
-        rows: [
-          _Row(
-            icon: CupertinoIcons.archivebox_fill,
-            color: LcbColors.sysBlue,
-            title: '站源订阅',
-            subtitle: '$subscriptions 个订阅 · 链接或本地包',
-            onTap: () => LcbNavScope.openOf(context, LcbPage.resources),
-          ),
-          _Row(
-            icon: CupertinoIcons.doc_text_fill,
-            color: LcbColors.sysGreen,
-            title: 'Python 站源',
-            subtitle: '$pythonCount 个脚本 · 链接或 .py 文件',
-            onTap: () => LcbNavScope.openOf(context, LcbPage.resources),
-          ),
-          _Row(
-            icon: CupertinoIcons.globe,
-            color: LcbColors.sysPurple,
-            title: 'Webhome 站源',
-            subtitle: '0 个主页 · 链接或 HTML 文件',
-            onTap: () => showLcbNoticeDialog(
-              context: context,
-              title: 'Webhome 站源',
-              message:
-                  'Webhome 站源的位置先保留在这里。\n\n当前版本还没有 HTML 主页的导入与浏览实现，可以先用“站源订阅”或“Python 站源”。',
-            ),
-          ),
-        ],
+      _SourceTypeCard(
+        icon: CupertinoIcons.archivebox_fill,
+        color: LcbColors.sysBlue,
+        title: '站源订阅',
+        subtitle: '$subscriptions 个订阅 · 链接或本地包',
+        onTap: () => LcbNavScope.openOf(context, LcbPage.resources),
+      ),
+      const SizedBox(height: 10),
+      _SourceTypeCard(
+        icon: CupertinoIcons.doc_text_fill,
+        color: LcbColors.sysGreen,
+        title: 'Python 站源',
+        subtitle: '$pythonCount 个脚本 · 链接或 .py 文件',
+        onTap: () => LcbNavScope.openOf(context, LcbPage.resources),
+      ),
+      const SizedBox(height: 10),
+      _SourceTypeCard(
+        icon: CupertinoIcons.globe,
+        color: LcbColors.sysPurple,
+        title: 'Webhome 站源',
+        subtitle: '0 个主页 · 链接或 HTML 文件',
+        onTap: () => showLcbNoticeDialog(
+          context: context,
+          title: 'Webhome 站源',
+          message:
+              'Webhome 站源的位置先保留在这里。\n\n当前版本还没有 HTML 主页的导入与浏览实现，可以先用“站源订阅”或“Python 站源”。',
+        ),
       ),
       const SizedBox(height: 12),
       const _Note(
         '点右上角 ＋ 可添加站源订阅或 Python 站源；“站源订阅”和“Python 站源”进入资源页管理与使用。',
+        topGap: 0,
+      ),
+    ];
+  }
+
+  /// 直播管理：列出真实直播列表源与已检测到的频道数；添加入口复用既有菜单。
+  List<Widget> _liveManagerRows(AppStore store) {
+    final lives = store.sources.where((s) => s.type == 'live').toList();
+    return [
+      const _GroupLabel('直播源'),
+      if (lives.isEmpty)
+        const _Note(
+          '还没有直播源。点右上角 ＋ 添加直播频道链接，或导入本地 M3U / TXT 直播列表。',
+          topGap: 0,
+        )
+      else
+        _Group(
+          rows: [
+            for (final source in lives)
+              _Row(
+                icon: CupertinoIcons.tv_fill,
+                color: LcbColors.sysGreen,
+                title: source.name,
+                subtitle: source.channelCount > 0
+                    ? '${source.channelCount} 个频道 · 直播列表'
+                    : '直播列表 · 尚未检测频道数',
+                onTap: () => LcbNavScope.openOf(context, LcbPage.resources),
+              ),
+          ],
+        ),
+      const SizedBox(height: 12),
+      const _Note(
+        '直播源的新增、检测与编辑在资源页进行；点右上角 ＋ 可直接添加直播频道链接。',
         topGap: 0,
       ),
     ];
@@ -957,6 +999,8 @@ class _SettingsPageState extends State<SettingsPage> {
         return _homeNavRows(store);
       case '站源管理':
         return _sourceManagerRows(store);
+      case '直播管理':
+        return _liveManagerRows(store);
       case '导航栏':
         return _navBarRows(store);
       case '搜索与输入':
@@ -7227,6 +7271,83 @@ class _NodeUrlBox extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+
+/// 安卓原版站源管理的大卡片：圆形图标底、标题、数量与说明、右侧箭头。
+class _SourceTypeCard extends StatelessWidget {
+  const _SourceTypeCard({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(LcbRadius.panel);
+    return Material(
+      color: LcbColors.card,
+      borderRadius: radius,
+      child: InkWell(
+        borderRadius: radius,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
+          child: Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: color.withValues(alpha: 0.16),
+                ),
+                child: Icon(icon, size: 23, color: color),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                        color: LcbColors.text,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: LcbColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                CupertinoIcons.chevron_right,
+                size: 18,
+                color: LcbColors.textTertiary,
+              ),
+            ],
+          ),
         ),
       ),
     );

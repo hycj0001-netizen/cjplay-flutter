@@ -12,6 +12,15 @@ Future<AppStore> _storeWithPy() async {
   final store = await AppStore.load();
   await store.addSource(
     const SourceInfo(
+      id: 'extra-live-source',
+      type: 'live',
+      name: '测试直播列表',
+      url: 'https://example.test/live.m3u',
+      channelCount: 12,
+    ),
+  );
+  await store.addSource(
+    const SourceInfo(
       id: 'extra-py-source',
       type: 'py',
       name: '额外 Python 源',
@@ -45,6 +54,7 @@ void main() {
     expect(find.text('内容'), findsOneWidget);
     expect(find.text('站源管理'), findsOneWidget);
     expect(find.text('TMDB 设置'), findsOneWidget);
+    expect(find.text('直播管理'), findsOneWidget);
     await _openSourceManager(tester);
     expect(find.text('站源类型'), findsOneWidget);
     expect(find.text('站源订阅'), findsOneWidget);
@@ -58,6 +68,22 @@ void main() {
     );
     expect(find.text('$pyCount 个脚本 · 链接或 .py 文件'), findsOneWidget);
     expect(find.text('0 个主页 · 链接或 HTML 文件'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('直播管理：根页显示真实直播源数，子页列出直播列表与频道数', (tester) async {
+    final store = await _pumpPhone(tester);
+    expect(
+      find.text(
+        '${store.sources.where((s) => s.type == 'live').length} 个直播源',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('直播管理'));
+    await tester.pumpAndSettle();
+    expect(find.text('直播源'), findsOneWidget);
+    expect(find.text('测试直播列表'), findsOneWidget);
+    expect(find.text('12 个频道 · 直播列表'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
