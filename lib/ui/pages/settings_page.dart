@@ -12,6 +12,7 @@ import 'package:path/path.dart' as p;
 import '../../core/app_info.dart' show LcbAppInfo;
 import '../../core/nav.dart'
     show
+        LcbNavScope,
         lcbThirdPartyEnvSub,
         lcbMineTabFavorites,
         lcbMineTabFollow,
@@ -25,7 +26,7 @@ import '../../core/platform_info.dart';
 import '../../core/store_scope.dart';
 import '../../core/theme.dart';
 import '../../models/models.dart'
-    show AppSettings, MediaItem, PlayerButtonLayout, SourceInfo;
+    show AppSettings, LcbPage, MediaItem, PlayerButtonLayout, SourceInfo;
 import '../../services/ai/subtitle_translate.dart' show AiTranslationConfig;
 import '../../services/app_icons.dart' show loadAppIconPackName, loadAppIcons;
 import '../../services/app_update.dart' show AppUpdateChecker;
@@ -54,6 +55,7 @@ import '../../services/track_choice.dart';
 import '../../services/tvbox_controller.dart' show tvboxController;
 import '../../services/widgets/widget_center.dart';
 import '../widgets/ai_model_settings.dart' show AiModelSettingsContent;
+import '../widgets/add_source_menu.dart' show showAddSourceMenu;
 import '../widgets/push_recognition.dart' show PushRecognitionPage;
 import '../widgets/third_party_env.dart'
     show TvBoxEnvRows, thirdPartyEnvRows, tvboxPluginStatusLabel;
@@ -343,6 +345,8 @@ class _SettingsPageState extends State<SettingsPage> {
     '搜索与输入': '搜索与输入',
     '播放': '播放',
     '媒体徽章': '媒体徽章',
+    '站源管理': '站源管理',
+    'TMDB 设置': 'TMDB',
     '账号管理': '账号管理',
     'AI 大模型': 'AI 大模型',
     'TV友好功能': 'TV友好功能',
@@ -403,6 +407,7 @@ class _SettingsPageState extends State<SettingsPage> {
     '下载管理',
     '账号管理',
     'AI 大模型',
+    '站源管理',
   ];
 
   ({int files, int bytes}) _preloadStats = (files: 0, bytes: 0);
@@ -561,6 +566,11 @@ class _SettingsPageState extends State<SettingsPage> {
         icon: CupertinoIcons.plus,
         action: _importBadgePack,
       );
+    } else if (sub == '站源管理') {
+      header.setExtraAction(
+        icon: CupertinoIcons.plus,
+        action: () => showAddSourceMenu(context),
+      );
     } else {
       header.clearExtraAction();
     }
@@ -686,6 +696,28 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   List<Widget> _rootRows(AppStore store) => [
+        const _GroupLabel('内容'),
+        _Group(
+          rows: [
+            _Row(
+              icon: CupertinoIcons.archivebox_fill,
+              color: LcbColors.sysBlue,
+              title: '站源管理',
+              subtitle: '站源订阅、Python 站源与 Webhome 站源',
+              value: '${store.sources.length} 个订阅',
+              onTap: () => _open('站源管理'),
+            ),
+            _Row(
+              icon: CupertinoIcons.film,
+              color: LcbColors.sysPurple,
+              title: 'TMDB 设置',
+              subtitle: 'TMDB 接口密钥与语言',
+              value: store.settings.tmdbApiKey.isEmpty ? '未设置' : '已设置',
+              onTap: () => _open('TMDB'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 23),
         const _GroupLabel('通用'),
         _Group(
           rows: [
@@ -861,6 +893,51 @@ class _SettingsPageState extends State<SettingsPage> {
         _VersionFooter(onTap: () => _open('版本更新')),
       ];
 
+  /// 站源管理：安卓原版的三类站源卡（站源订阅 / Python 站源 / Webhome 站源）。
+  /// 前两类跳转到真实资源页；Webhome 暂无实现，保留入口并如实说明。
+  List<Widget> _sourceManagerRows(AppStore store) {
+    final subscriptions = store.sources.length;
+    final pythonCount = store.sources.where((s) => s.type == 'py').length;
+    return [
+      const _GroupLabel('站源类型'),
+      _Group(
+        rows: [
+          _Row(
+            icon: CupertinoIcons.archivebox_fill,
+            color: LcbColors.sysBlue,
+            title: '站源订阅',
+            subtitle: '$subscriptions 个订阅 · 链接或本地包',
+            onTap: () => LcbNavScope.openOf(context, LcbPage.resources),
+          ),
+          _Row(
+            icon: CupertinoIcons.doc_text_fill,
+            color: LcbColors.sysGreen,
+            title: 'Python 站源',
+            subtitle: '$pythonCount 个脚本 · 链接或 .py 文件',
+            onTap: () => LcbNavScope.openOf(context, LcbPage.resources),
+          ),
+          _Row(
+            icon: CupertinoIcons.globe,
+            color: LcbColors.sysPurple,
+            title: 'Webhome 站源',
+            subtitle: '0 个主页 · 链接或 HTML 文件',
+            onTap: () => showLcbNoticeDialog(
+              context: context,
+              title: 'Webhome 站源',
+              message:
+                  'Webhome 站源的位置先保留在这里。\n\n当前版本还没有 HTML 主页的导入与浏览实现，可以先用“站源订阅”或“Python 站源”。',
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      const _Note(
+        '点右上角 ＋ 可添加站源订阅或 Python 站源；“站源订阅”和“Python 站源”进入资源页管理与使用。',
+        topGap: 0,
+      ),
+    ];
+  }
+
   /// Dispatches the active sub-page to its row builder. New sub-pages add a
   /// case here; unknown ids fall back to an empty card so the back button still
   /// works while a page is being wired up.
@@ -878,6 +955,8 @@ class _SettingsPageState extends State<SettingsPage> {
         return _fontRows(store);
       case '首页与导航':
         return _homeNavRows(store);
+      case '站源管理':
+        return _sourceManagerRows(store);
       case '导航栏':
         return _navBarRows(store);
       case '搜索与输入':
@@ -2601,6 +2680,12 @@ padding: const EdgeInsets.only(top: 168),
     };
 
     return [
+      if (MediaQuery.sizeOf(context).width < 600)
+        const _Note(
+          '手机底栏固定为「首页 / 我的 / 缓存 / 设置」，这里的排序与显隐只影响桌面侧栏。',
+          centered: true,
+          topGap: 0,
+        ),
       const _Note(
         '拖动右侧的把手调整顺序，关掉开关的入口不会出现在导航栏里，但仍可从“设置”进入。“设置”入口不能隐藏。',
         centered: true,
@@ -2784,14 +2869,17 @@ padding: const EdgeInsets.only(top: 168),
   List<Widget> _homeNavRows(AppStore store) => [
         _Group(
           rows: [
-            _Row(
-              icon: CupertinoIcons.list_bullet,
-              color: LcbColors.sysOrange,
-              title: '导航栏',
-              subtitle: '入口排序、显示哪些、底栏行为',
-              value: '4 个入口',
-              onTap: () => _open('导航栏'),
-            ),
+            // 安卓原版手机底栏固定四入口；本项目的排序/显隐只作用于桌面
+            // 侧栏，因此手机宽度下不再展示这一行，避免改了设置没有变化。
+            if (MediaQuery.sizeOf(context).width >= 600)
+              _Row(
+                icon: CupertinoIcons.list_bullet,
+                color: LcbColors.sysOrange,
+                title: '导航栏',
+                subtitle: '入口排序、显示哪些、底栏行为',
+                value: '4 个入口',
+                onTap: () => _open('导航栏'),
+              ),
             _Row(
               icon: CupertinoIcons.rectangle_grid_2x2,
               color: LcbColors.sysBlue,

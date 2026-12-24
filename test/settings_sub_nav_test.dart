@@ -234,9 +234,13 @@ void main() {
     await _pumpApp(tester);
     await tester.tap(find.text('设置').first);
     await tester.pumpAndSettle();
-    // 1.1.9 aligns the 账号与服务 group with one more row (第三方环境插件配置),
-    // so 数据与存储 now sits below the first screen; scroll before tapping.
-    await tester.ensureVisible(find.text('数据与存储'));
+    // 根页顶部新增安卓「内容」分组后，数据与存储被推到首屏之外；先滚动
+    // 主列表把它带进视口（懒加载列表里未构建的行 ensureVisible 找不到）。
+    await tester.scrollUntilVisible(
+      find.text('数据与存储'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('数据与存储'));
     await tester.pumpAndSettle();

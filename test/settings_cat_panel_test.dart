@@ -30,6 +30,12 @@ void main() {
     await tester.pumpAndSettle();
     // Desktop-only: the row is present and tapping it opens the picker right
     // away -- there is no 猫源配置网页 intermediate sub page any more.
+    await tester.scrollUntilVisible(
+      find.text('猫源配置与网盘登录'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
     expect(find.text('猫源配置与网盘登录'), findsOneWidget);
     await tester.tap(find.text('猫源配置与网盘登录').first);
     await tester.pumpAndSettle();

@@ -24,7 +24,11 @@ Future<void> _openStorage(WidgetTester tester) async {
   await tester.tap(find.text('设置').first);
   await tester.pumpAndSettle();
   // 1.1.9 的「第三方环境插件配置」把这组挤到首屏下方。
-  await tester.ensureVisible(find.text('数据与存储'));
+  await tester.scrollUntilVisible(
+      find.text('数据与存储'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
   await tester.pumpAndSettle();
   await tester.tap(find.text('数据与存储'));
   await tester.pumpAndSettle();

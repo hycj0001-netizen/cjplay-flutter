@@ -59,7 +59,11 @@ void main() {
         : '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
 
     await _openSettings(tester);
-    await tester.ensureVisible(find.text('数据与存储'));
+    await tester.scrollUntilVisible(
+      find.text('数据与存储'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('数据与存储'));
     await tester.pumpAndSettle();
