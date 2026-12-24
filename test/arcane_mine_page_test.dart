@@ -61,6 +61,12 @@ void main() {
     await tester.pump();
     expect(find.text('0.02'), findsWidgets);
     // 最近观看操作可切到历史页并返回。
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('arcane-mine-all-history')),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('arcane-mine-all-history')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('arcane-mine-panel-back')), findsOneWidget);
@@ -81,6 +87,12 @@ void main() {
     await tester.tap(cell);
     await tester.pump();
     expect(tester.takeException(), isNull);
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('arcane-mine-chip-我的收藏')),
+      150,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('arcane-mine-chip-我的收藏')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('arcane-mine-panel-back')), findsOneWidget);
@@ -90,8 +102,13 @@ void main() {
   testWidgets('我的页缓存入口打开缓存页空态，底栏可返回我的页', (tester) async {
     await pumpPhone(tester);
     final chip = find.byKey(const ValueKey('arcane-mine-chip-缓存'));
+    await tester.scrollUntilVisible(
+      chip,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
     expect(chip, findsOneWidget);
-    await tester.ensureVisible(chip);
     await tester.tap(chip);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('arcane-cache-list')), findsOneWidget);

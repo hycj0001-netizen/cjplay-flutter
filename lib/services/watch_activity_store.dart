@@ -65,13 +65,56 @@ class WatchDay {
   }
 }
 
+/// 按作品累计的观看时长（电影按片名；剧集按剧名汇总所有已看集数）。
+/// 用于「我的」页的观看概览、类型分布与刷剧排行。
+class WatchTitleStat {
+  WatchTitleStat({
+    required this.title,
+    required this.isSeries,
+    this.seconds = 0,
+    this.lastWatchedAt = 0,
+  });
+
+  final String title;
+  final bool isSeries;
+  int seconds;
+  int lastWatchedAt;
+
+  double get hours => seconds / 3600.0;
+
+  Map<String, dynamic> toJson() => {
+    'title': title,
+    'isSeries': isSeries,
+    'seconds': seconds,
+    'lastWatchedAt': lastWatchedAt,
+  };
+
+  factory WatchTitleStat.fromJson(Map<String, dynamic> json) => WatchTitleStat(
+    title: '${json['title'] ?? ''}',
+    isSeries: json['isSeries'] == true,
+    seconds: json['seconds'] is num ? (json['seconds'] as num).toInt() : 0,
+    lastWatchedAt: json['lastWatchedAt'] is num
+        ? (json['lastWatchedAt'] as num).toInt()
+        : 0,
+  );
+}
+
 /// 多天观看活动的纯数据模型（无插件依赖，方便单测）。
 class WatchActivityData {
-  WatchActivityData({Map<String, WatchDay>? days})
-    : days = days ?? <String, WatchDay>{};
+  WatchActivityData({
+    Map<String, WatchDay>? days,
+    Map<String, WatchTitleStat>? titles,
+  }) : days = days ?? <String, WatchDay>{},
+       titles = titles ?? <String, WatchTitleStat>{};
 
   /// `yyyy-MM-dd` → 当天活动。
   final Map<String, WatchDay> days;
+
+  /// `'m|片名'` / `'s|剧名'` → 全时期累计作品时长。
+  final Map<String, WatchTitleStat> titles;
+
+  static String titleKey(String title, bool isSeries) =>
+      '${isSeries ? 's' : 'm'}|$title';
 
   static String dayKey(DateTime date) {
     final y = date.year.toString().padLeft(4, '0');
@@ -91,8 +134,8 @@ class WatchActivityData {
   }) {
     final key = dayKey(now);
     final day = days.putIfAbsent(key, WatchDay.new);
-    if (seconds > 0) {
-      final normalized = seconds.clamp(0, 86400);
+    final normalized = seconds > 0 ? seconds.clamp(0, 86400) : 0;
+    if (normalized > 0) {
       day.seconds += normalized;
       final hour = now.hour.clamp(0, 23);
       day.hourly[hour] += normalized;
@@ -104,6 +147,14 @@ class WatchActivityData {
         day.episodes.add(ep.isEmpty ? cleanTitle : '$cleanTitle|$ep');
       } else {
         day.movies.add(cleanTitle);
+      }
+      if (normalized > 0) {
+        final stat = titles.putIfAbsent(
+          titleKey(cleanTitle, isSeries),
+          () => WatchTitleStat(title: cleanTitle, isSeries: isSeries),
+        );
+        stat.seconds += normalized;
+        stat.lastWatchedAt = now.millisecondsSinceEpoch;
       }
     }
     _prune(now);
@@ -145,9 +196,20 @@ class WatchActivityData {
     );
   }
 
+  /// 按累计观看秒数从多到少返回作品；同秒按标题稳定排序。
+  List<WatchTitleStat> topTitles([int limit = 3]) {
+    final sorted = titles.values.toList()
+      ..sort((a, b) {
+        final bySeconds = b.seconds.compareTo(a.seconds);
+        return bySeconds != 0 ? bySeconds : a.title.compareTo(b.title);
+      });
+    return sorted.take(limit).toList();
+  }
+
   Map<String, dynamic> toJson() => {
-    'v': 1,
+    'v': 2,
     'days': {for (final entry in days.entries) entry.key: entry.value.toJson()},
+    'titles': [for (final stat in titles.values) stat.toJson()],
   };
 
   factory WatchActivityData.fromJson(Map<String, dynamic> json) {
@@ -161,6 +223,19 @@ class WatchActivityData {
           result.days[key] = WatchDay.fromJson(
             Map<String, dynamic>.from(value),
           );
+        }
+      }
+    }
+    final rawTitles = json['titles'];
+    if (rawTitles is List) {
+      for (final item in rawTitles) {
+        if (item is Map) {
+          final stat = WatchTitleStat.fromJson(
+            Map<String, dynamic>.from(item),
+          );
+          if (stat.title.isNotEmpty) {
+            result.titles[titleKey(stat.title, stat.isSeries)] = stat;
+          }
         }
       }
     }

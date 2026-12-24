@@ -118,4 +118,40 @@ void main() {
     expect(raw, contains('15'));
     await store.resetForTests();
   });
+
+  test('按作品累计观看时长：电影按片名、剧集按剧名汇总，排行稳定并可序列化', () {
+    final data = WatchActivityData();
+    final day = DateTime(2026, 12, 24, 9);
+    data.record(now: day, seconds: 3600, title: '热播电影');
+    data.record(now: day, seconds: 1800, title: '热播电影');
+    data.record(now: day, seconds: 2400, title: '追更长剧', isSeries: true, episodeKey: '0');
+    data.record(now: day, seconds: 600, title: '追更长剧', isSeries: true, episodeKey: '1');
+    data.record(now: day, seconds: 900, title: '配角电影');
+    final top = data.topTitles();
+    expect(top.map((s) => s.title).toList(), ['热播电影', '追更长剧', '配角电影']);
+    expect(top.first.seconds, 5400);
+    expect(top.first.hours, 1.5);
+    expect(data.titles.values.where((s) => s.isSeries).length, 1);
+    // 电影与剧集同名时分别统计。
+    data.record(now: day, seconds: 120, title: '热播电影', isSeries: true, episodeKey: '0');
+    expect(data.titles.length, 4);
+    final restored = WatchActivityData.fromJson(data.toJson());
+    expect(restored.topTitles(1).single.title, '热播电影');
+    expect(restored.topTitles(1).single.seconds, 5400);
+    expect(restored.titles.values.where((s) => s.isSeries).length, 2);
+    // 旧版本只存 days：载入后 titles 为空但不影响原有按天统计。
+    final legacy = WatchActivityData.fromJson({
+      'v': 1,
+      'days': {
+        '2026-12-24': {
+          's': 30,
+          'h': [30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          'm': ['旧电影'],
+          'e': <String>[],
+        },
+      },
+    });
+    expect(legacy.titles, isEmpty);
+    expect(legacy.summarize(day, day).seconds, 30);
+  });
 }

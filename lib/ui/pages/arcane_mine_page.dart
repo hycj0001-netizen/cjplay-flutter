@@ -38,6 +38,7 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
   bool _showActivityCards = true;
   bool _showQuickRow = true;
   bool _showRecent = true;
+  bool _showStats = true;
 
   /// 0 = 观看活动主页；1 = 历史观看；2 = 我的收藏；3 = 追剧日历。
   int _panel = 0;
@@ -73,6 +74,7 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
         _showActivityCards = !hidden.contains('activity');
         _showQuickRow = !hidden.contains('quick');
         _showRecent = !hidden.contains('recent');
+        _showStats = !hidden.contains('stats');
       });
     } on Object {
       // 没有插件/偏好损坏时保持三个模块全部显示。
@@ -85,6 +87,7 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
         if (!_showActivityCards) 'activity',
         if (!_showQuickRow) 'quick',
         if (!_showRecent) 'recent',
+        if (!_showStats) 'stats',
       ];
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_modulesKey, hidden.join(','));
@@ -98,6 +101,7 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
       if (id == 'activity') _showActivityCards = value;
       if (id == 'quick') _showQuickRow = value;
       if (id == 'recent') _showRecent = value;
+      if (id == 'stats') _showStats = value;
     });
     unawaited(_saveModulePrefs());
   }
@@ -346,6 +350,12 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
                       selected: _showRecent,
                       onSelected: (value) => _setModule('recent', value),
                     ),
+                    FilterChip(
+                      key: const ValueKey('arcane-mine-toggle-stats'),
+                      label: const Text('观看统计'),
+                      selected: _showStats,
+                      onSelected: (value) => _setModule('stats', value),
+                    ),
                   ],
                 ),
               ),
@@ -426,8 +436,268 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
               for (final entry in recent.take(4))
                 _RecentWatchTile(entry: entry, dark: dark),
             ],
+            if (_showStats) ...[
+              const SizedBox(height: 4),
+              _buildStatsOverview(dark),
+            ],
           ],
         ),
+      ),
+    );
+  }
+
+  /// 观看统计：总时长、电影/剧集数量、按观看时长的类型分布与前 3 名排行。
+  Widget _buildStatsOverview(bool dark) {
+    final data = _watch.data;
+    var total = 0;
+    var movieSeconds = 0;
+    var seriesSeconds = 0;
+    var movieCount = 0;
+    var seriesCount = 0;
+    for (final stat in data.titles.values) {
+      total += stat.seconds;
+      if (stat.isSeries) {
+        seriesSeconds += stat.seconds;
+        seriesCount++;
+      } else {
+        movieSeconds += stat.seconds;
+        movieCount++;
+      }
+    }
+    final top = data.topTitles(3);
+    final activeDays = data.days.values.where((day) => day.isActive).length;
+    final ink = dark ? const Color(0xFFF1F5FB) : const Color(0xFF1F2937);
+    final quiet = dark ? const Color(0xFF9AA7BA) : const Color(0xFF7C8798);
+    final accent = dark ? const Color(0xFFA9C6EE) : const Color(0xFF3E5F8C);
+    final track = dark ? const Color(0x22FFFFFF) : const Color(0xFFE4EAF3);
+    final divider = dark ? const Color(0x22FFFFFF) : const Color(0x1F707C8E);
+
+    Widget miniStat(String value, String label) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+            color: ink,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(label, style: TextStyle(fontSize: 12, color: quiet)),
+      ],
+    );
+
+    Widget ratioBar(double ratio) => ClipRRect(
+      borderRadius: BorderRadius.circular(3),
+      child: LayoutBuilder(
+        builder: (context, box) => Stack(
+          children: [
+            Container(height: 6, color: track),
+            Container(
+              height: 6,
+              width: box.maxWidth * ratio.clamp(0.0, 1.0),
+              color: accent,
+            ),
+          ],
+        ),
+      ),
+    );
+
+    Widget typeRow(String label, int seconds) {
+      final ratio = total > 0 ? seconds / total : 0.0;
+      return Padding(
+        padding: const EdgeInsets.only(top: 9),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: ink,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  '${(ratio * 100).round()}% · ${_statDuration(seconds)}',
+                  style: TextStyle(fontSize: 12, color: quiet),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            ratioBar(ratio),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      key: const ValueKey('arcane-mine-stats'),
+      margin: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        color: dark ? const Color(0x24FFFFFF) : const Color(0xCCFFFFFF),
+        border: Border.all(
+          color: dark ? const Color(0x22FFFFFF) : const Color(0xCCFFFFFF),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                '观看概览',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: ink,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '$activeDays 天有观看',
+                style: TextStyle(fontSize: 12, color: quiet),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(child: miniStat(_statDuration(total), '总时长')),
+              Expanded(child: miniStat('$movieCount 部', '电影')),
+              Expanded(child: miniStat('$seriesCount 部', '剧集')),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Divider(height: 1, color: divider),
+          const SizedBox(height: 10),
+          Text(
+            '类型分布',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: ink,
+            ),
+          ),
+          Text(
+            '按累计观看时长',
+            style: TextStyle(fontSize: 11, color: quiet),
+          ),
+          if (total > 0) ...[
+            typeRow('电影', movieSeconds),
+            typeRow('剧集', seriesSeconds),
+          ] else
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                '开始观看后按实际时长显示电影与剧集分布',
+                style: TextStyle(fontSize: 12, color: quiet),
+              ),
+            ),
+          const SizedBox(height: 12),
+          Divider(height: 1, color: divider),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Text(
+                '刷剧排行',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: ink,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '按累计时长 · 前 3 名',
+                style: TextStyle(fontSize: 11, color: quiet),
+              ),
+            ],
+          ),
+          if (top.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                '暂无排行',
+                style: TextStyle(fontSize: 12, color: quiet),
+              ),
+            )
+          else
+            for (var i = 0; i < top.length; i++)
+              Padding(
+                key: ValueKey('arcane-mine-top-${i + 1}'),
+                padding: const EdgeInsets.only(top: 9),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 22,
+                      height: 22,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: track,
+                      ),
+                      child: Text(
+                        '${i + 1}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: accent,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            top[i].title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: ink,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(2),
+                            child: LayoutBuilder(
+                              builder: (context, box) => Stack(
+                                children: [
+                                  Container(height: 4, color: track),
+                                  Container(
+                                    height: 4,
+                                    width:
+                                        box.maxWidth *
+                                        (top.first.seconds > 0
+                                            ? top[i].seconds / top.first.seconds
+                                            : 0),
+                                    color: accent,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      _statDuration(top[i].seconds),
+                      style: TextStyle(fontSize: 12, color: quiet),
+                    ),
+                  ],
+                ),
+              ),
+        ],
       ),
     );
   }
@@ -1166,4 +1436,11 @@ class _ArcaneBackdropPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _ArcaneBackdropPainter oldDelegate) =>
       oldDelegate.dark != dark;
+}
+
+String _statDuration(int seconds) {
+  if (seconds <= 0) return '0 分钟';
+  if (seconds < 60) return '$seconds 秒';
+  if (seconds < 3600) return '${(seconds / 60).round()} 分钟';
+  return '${(seconds / 3600).toStringAsFixed(2)} 小时';
 }
