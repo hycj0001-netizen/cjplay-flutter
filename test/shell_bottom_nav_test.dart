@@ -19,20 +19,20 @@ void main() {
     expect(shellUsesBottomNav(1280), isFalse);
   });
 
-  test('bottom nav exposes the same four pages as the desktop rail', () {
+  test('手机底栏固定为安卓原版四项：首页 / 我的 / 缓存 / 设置', () {
     expect(
-      shellNavItems().map((item) => item.$3).toList(),
+      arcanePhoneNavItems.map((item) => item.$3).toList(),
       const [
         LcbPage.home,
-        LcbPage.resources,
         LcbPage.mine,
+        LcbPage.cache,
         LcbPage.settings,
       ],
     );
-    expect(shellNavItems().map((item) => item.$2).toList(), const [
+    expect(arcanePhoneNavItems.map((item) => item.$2).toList(), const [
       '首页',
-      '资源',
       '我的',
+      '缓存',
       '设置',
     ]);
   });
@@ -56,9 +56,9 @@ void main() {
       findsOneWidget,
     );
 
-    await tester.tap(find.byKey(const ValueKey('shell-nav-item-resources')));
+    await tester.tap(find.byKey(const ValueKey('shell-nav-item-cache')));
     await tester.pumpAndSettle();
-    expect(picked, LcbPage.resources);
+    expect(picked, LcbPage.cache);
   });
 
   testWidgets('底栏右侧圆形搜索钮与胶囊并排，点击回调', (tester) async {
@@ -140,7 +140,7 @@ void main() {
 
     // Walk every destination: each page has its own header controls, and a
     // fixed-width row on any one of them would reintroduce the overflow.
-    for (final page in ['resources', 'mine', 'settings', 'home']) {
+    for (final page in ['mine', 'cache', 'settings', 'home']) {
       await tester.tap(find.byKey(ValueKey('shell-nav-item-$page')));
       await tester.pumpAndSettle();
       expect(

@@ -136,7 +136,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 900));
 
     expect(find.byType(Shell), findsOneWidget);
-    expect(find.text('LaiCuiBa'), findsOneWidget);
+    // 侧栏已按 Arcane 版式改为纯分组导航，旧品牌字样不再渲染；
+    // 仍验证各分组/入口与首页内容都在。
     for (final label in [
       '媒体库',
       '来源',

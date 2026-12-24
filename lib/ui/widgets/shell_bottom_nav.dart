@@ -1,5 +1,6 @@
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import '../../core/theme.dart';
@@ -29,6 +30,16 @@ List<(IconData, String, LcbPage)> shellNavItems([
       enabled ?? const {},
     );
 
+/// 安卓原版 Arcane mod 手机底栏固定入口：首页 / 我的 / 缓存 / 设置。
+/// 右侧另有一个独立搜索圆钮（[onSearch]）。手机底栏不再跟随桌面侧栏的
+/// 导航栏排序/显隐；桌面侧栏继续使用 [resolvedNavGroups]。
+const List<(IconData, String, LcbPage)> arcanePhoneNavItems = [
+  (CupertinoIcons.home, '首页', LcbPage.home),
+  (CupertinoIcons.heart, '我的', LcbPage.mine),
+  (CupertinoIcons.tray_arrow_down, '缓存', LcbPage.cache),
+  (CupertinoIcons.gear, '设置', LcbPage.settings),
+];
+
 /// Phone-navigation strip. Kept public and free of app state so the platform
 /// switch can be tested without pumping the whole Shell (which needs a store
 /// and a media kit player).
@@ -56,7 +67,8 @@ class ShellBottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final items = shellNavItems(order, enabled);
+    // 对齐安卓原版：手机底栏固定四个入口，不受侧栏导航排序/显隐影响。
+    const items = arcanePhoneNavItems;
     return ValueListenableBuilder<int>(
       valueListenable: UiLocale.revision,
       builder: (context, _, __) {

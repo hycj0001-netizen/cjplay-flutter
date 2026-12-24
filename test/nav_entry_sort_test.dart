@@ -120,7 +120,7 @@ void main() {
     });
   });
 
-  testWidgets('底栏按配置渲染：隐藏入口 + 重排后 destination 跟着变', (
+  testWidgets('手机底栏固定四项，忽略侧栏的隐藏与重排配置', (
     tester,
   ) async {
     LcbPage? picked;
@@ -135,17 +135,30 @@ void main() {
       ),
     ));
 
-    // 被隐藏的「我的」不渲染；顺序按配置 设置/首页/资源。
-    expect(
-      find.byKey(const ValueKey('shell-nav-item-mine')),
-      findsNothing,
-    );
-    expect(find.text('我的'), findsNothing);
-    expect(find.text('设置'), findsOneWidget);
-    expect(find.text('首页'), findsOneWidget);
-    expect(find.text('资源'), findsOneWidget);
+    // 即使配置里隐藏了「我的」并把「设置」拖到首位，手机底栏仍是
+    // 安卓原版的固定顺序：首页、我的、缓存、设置；资源不在手机底栏。
+    const pages = ['home', 'mine', 'cache', 'settings'];
+    for (var i = 0; i < pages.length; i++) {
+      final finder = find.byKey(ValueKey('shell-nav-item-${pages[i]}'));
+      expect(finder, findsOneWidget, reason: '${pages[i]} 应在手机底栏');
+      if (i > 0) {
+        final prev = tester.getTopLeft(
+          find.byKey(ValueKey('shell-nav-item-${pages[i - 1]}')),
+        );
+        expect(
+          tester.getTopLeft(finder).dx,
+          greaterThan(prev.dx),
+          reason: '${pages[i]} 应排在 ${pages[i - 1]} 右边',
+        );
+      }
+    }
+    expect(find.byKey(const ValueKey('shell-nav-item-resources')), findsNothing);
+    expect(find.text('缓存'), findsOneWidget);
 
-    // 点第 0 个 destination 真实回到「设置」页，而不是写死的首项。
+    // 点底部「缓存」真实切到缓存页。
+    await tester.tap(find.byKey(const ValueKey('shell-nav-item-cache')));
+    await tester.pump();
+    expect(picked, LcbPage.cache);
     await tester.tap(find.byKey(const ValueKey('shell-nav-item-settings')));
     await tester.pump();
     expect(picked, LcbPage.settings);
