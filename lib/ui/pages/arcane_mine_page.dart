@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/store_scope.dart';
 import '../../core/nav.dart';
@@ -30,6 +31,13 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
   );
   late DateTime _selectedDay;
   int _cardIndex = 0;
+  static const _modulesKey = 'flutter.arcaneMineHiddenModules';
+  DateTime _calendarMonth = DateTime(DateTime.now().year, DateTime.now().month, 1);
+  bool _calendarOpen = false;
+  bool _managingModules = false;
+  bool _showActivityCards = true;
+  bool _showQuickRow = true;
+  bool _showRecent = true;
 
   /// 0 = 观看活动主页；1 = 历史观看；2 = 我的收藏；3 = 追剧日历。
   int _panel = 0;
@@ -41,6 +49,7 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
     _selectedDay = DateTime(now.year, now.month, now.day);
     _watch.addListener(_onWatchChanged);
     unawaited(_watch.ensureLoaded());
+    unawaited(_loadModulePrefs());
   }
 
   @override
@@ -52,6 +61,45 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
 
   void _onWatchChanged() {
     if (mounted) setState(() {});
+  }
+
+  Future<void> _loadModulePrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_modulesKey);
+      if (raw == null || !mounted) return;
+      final hidden = raw.split(',').toSet();
+      setState(() {
+        _showActivityCards = !hidden.contains('activity');
+        _showQuickRow = !hidden.contains('quick');
+        _showRecent = !hidden.contains('recent');
+      });
+    } on Object {
+      // 没有插件/偏好损坏时保持三个模块全部显示。
+    }
+  }
+
+  Future<void> _saveModulePrefs() async {
+    try {
+      final hidden = [
+        if (!_showActivityCards) 'activity',
+        if (!_showQuickRow) 'quick',
+        if (!_showRecent) 'recent',
+      ];
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_modulesKey, hidden.join(','));
+    } on Object {
+      // 记忆失败不影响当前会话的显示状态。
+    }
+  }
+
+  void _setModule(String id, bool value) {
+    setState(() {
+      if (id == 'activity') _showActivityCards = value;
+      if (id == 'quick') _showQuickRow = value;
+      if (id == 'recent') _showRecent = value;
+    });
+    unawaited(_saveModulePrefs());
   }
 
   static DateTime _dayOnly(DateTime value) =>
@@ -95,7 +143,7 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
         );
     }
     final today = _dayOnly(DateTime.now());
-    final weekStart = _weekStart(today);
+    final weekStart = _weekStart(_selectedDay);
     final selected = _selectedDay;
     final history = store.history;
     final recent = [...history]
@@ -159,18 +207,31 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
                   const SizedBox(width: 6),
                   IconButton(
                     key: const ValueKey('arcane-mine-calendar'),
-                    tooltip: '追剧日历',
+                    tooltip: '观看日历',
                     icon: Icon(
                       CupertinoIcons.calendar,
                       size: 26,
                       color: dark ? const Color(0xFFE7EDF7) : const Color(0xFF1F2937),
                     ),
-                    onPressed: () => _openPanel(3, store),
+                    onPressed: () => setState(() {
+                      _calendarOpen = !_calendarOpen;
+                      if (_calendarOpen) {
+                        _calendarMonth = DateTime(selected.year, selected.month, 1);
+                      }
+                    }),
                   ),
                 ],
               ),
             ),
             const SizedBox(height: 12),
+            if (_calendarOpen) ...[
+              _buildMonthCalendar(
+                dark: dark,
+                selected: selected,
+                today: today,
+              ),
+              const SizedBox(height: 12),
+            ],
             SizedBox(
               height: 44,
               child: Center(
@@ -184,6 +245,7 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
                 ),
               ),
             ),
+            if (_showActivityCards) ...[
             SizedBox(
               height: 248,
               child: PageView(
@@ -247,8 +309,48 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
                   ),
               ],
             ),
+            ],
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                key: const ValueKey('arcane-mine-manage'),
+                onPressed: () => setState(
+                  () => _managingModules = !_managingModules,
+                ),
+                child: Text(_managingModules ? '完成' : '管理显示内容'),
+              ),
+            ),
+            if (_managingModules)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    FilterChip(
+                      key: const ValueKey('arcane-mine-toggle-activity'),
+                      label: const Text('活动卡片'),
+                      selected: _showActivityCards,
+                      onSelected: (value) => _setModule('activity', value),
+                    ),
+                    FilterChip(
+                      key: const ValueKey('arcane-mine-toggle-quick'),
+                      label: const Text('快捷入口'),
+                      selected: _showQuickRow,
+                      onSelected: (value) => _setModule('quick', value),
+                    ),
+                    FilterChip(
+                      key: const ValueKey('arcane-mine-toggle-recent'),
+                      label: const Text('最近观看'),
+                      selected: _showRecent,
+                      onSelected: (value) => _setModule('recent', value),
+                    ),
+                  ],
+                ),
+              ),
             const SizedBox(height: 20),
-            _QuickRow(
+            if (_showQuickRow) _QuickRow(
               dark: dark,
               children: [
                 _QuickChip(
@@ -285,6 +387,7 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
               ],
             ),
             const SizedBox(height: 22),
+            if (_showRecent) ...[
             Row(
               children: [
                 Text(
@@ -322,8 +425,182 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
             else
               for (final entry in recent.take(4))
                 _RecentWatchTile(entry: entry, dark: dark),
+            ],
           ],
         ),
+      ),
+    );
+  }
+
+  /// 观看活动月历：可切换月份、点选任意一天回填卡片；有观看记录的日期带圆点。
+  Widget _buildMonthCalendar({
+    required bool dark,
+    required DateTime selected,
+    required DateTime today,
+  }) {
+    final ink = dark ? const Color(0xFFF1F5FB) : const Color(0xFF1F2937);
+    final quiet = dark ? const Color(0xFF9AA7BA) : const Color(0xFF7C8798);
+    final accent = dark ? const Color(0xFFE98CA8) : const Color(0xFFD76C8B);
+    final month = DateTime(_calendarMonth.year, _calendarMonth.month, 1);
+    final leading = month.weekday % 7;
+    final daysInMonth = DateTime(month.year, month.month + 1, 0).day;
+    final cells = ((leading + daysInMonth + 6) ~/ 7) * 7;
+    return Container(
+      key: const ValueKey('arcane-mine-month-calendar'),
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 10),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        color: dark ? const Color(0x24FFFFFF) : const Color(0xCCFFFFFF),
+        border: Border.all(
+          color: dark ? const Color(0x22FFFFFF) : const Color(0xCCFFFFFF),
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              IconButton(
+                key: const ValueKey('arcane-calendar-prev'),
+                tooltip: '上个月',
+                icon: Icon(
+                  CupertinoIcons.chevron_left,
+                  size: 20,
+                  color: quiet,
+                ),
+                onPressed: () => setState(
+                  () => _calendarMonth = DateTime(month.year, month.month - 1, 1),
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  '${month.year}年${month.month}月',
+                  key: const ValueKey('arcane-calendar-title'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: ink,
+                  ),
+                ),
+              ),
+              TextButton(
+                key: const ValueKey('arcane-calendar-today'),
+                onPressed: () => setState(() {
+                  _selectedDay = today;
+                  _calendarOpen = false;
+                  _calendarMonth = DateTime(today.year, today.month, 1);
+                }),
+                child: Text(
+                  '今天',
+                  style: TextStyle(fontSize: 13, color: quiet),
+                ),
+              ),
+              IconButton(
+                key: const ValueKey('arcane-calendar-next'),
+                tooltip: '下个月',
+                icon: Icon(
+                  CupertinoIcons.chevron_right,
+                  size: 20,
+                  color: quiet,
+                ),
+                onPressed: () => setState(
+                  () => _calendarMonth = DateTime(month.year, month.month + 1, 1),
+                ),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              for (final label in ['日', '一', '二', '三', '四', '五', '六'])
+                Expanded(
+                  child: Center(
+                    child: Text(
+                      label,
+                      style: TextStyle(fontSize: 12, color: quiet),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            padding: EdgeInsets.zero,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 7,
+              mainAxisExtent: 40,
+            ),
+            itemCount: cells,
+            itemBuilder: (context, index) {
+              final day = index - leading + 1;
+              if (day < 1 || day > daysInMonth) {
+                return const SizedBox.shrink();
+              }
+              final date = DateTime(month.year, month.month, day);
+              final isSelected = _sameDay(date, selected);
+              final isToday = _sameDay(date, today);
+              final hasData =
+                  _watch.data.days[WatchActivityData.dayKey(date)]?.isActive ??
+                  false;
+              return InkWell(
+                key: ValueKey(
+                  'arcane-calendar-day-${date.year}-${date.month}-${date.day}',
+                ),
+                borderRadius: BorderRadius.circular(20),
+                onTap: () => setState(() {
+                  _selectedDay = date;
+                  _calendarOpen = false;
+                  _calendarMonth = DateTime(date.year, date.month, 1);
+                }),
+                child: Container(
+                  margin: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: isSelected
+                        ? (dark
+                              ? const Color(0x33FFFFFF)
+                              : const Color(0xFFE4E8EF))
+                        : null,
+                    border: isToday && !isSelected
+                        ? Border.all(color: accent.withValues(alpha: 0.55))
+                        : null,
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        '$day',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: isSelected || isToday
+                              ? FontWeight.w700
+                              : FontWeight.w400,
+                          color: isSelected
+                              ? ink
+                              : (isToday ? accent : quiet),
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      if (hasData)
+                        Container(
+                          width: 4,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: accent,
+                          ),
+                        )
+                      else
+                        const SizedBox(height: 4),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
       ),
     );
   }
