@@ -11,6 +11,7 @@ import 'package:flutter/material.dart'
         MaterialApp,
         ReorderableListView,
         Scaffold,
+        Scrollable,
         SizedBox,
         Text,
         TextField,
@@ -596,12 +597,16 @@ void main() {
     await tester.tap(find.text('设置').first);
     await tester.pumpAndSettle();
 
+    // 设置根页按安卓原版加了「内容 / 播放与显示 / 首页与组件」分组后，
+    // 数据与存储落入懒加载视口外：先滚进去，行文本才会被构建出来。
+    await tester.scrollUntilVisible(
+      find.text('数据与存储'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
     // The root row already carries a real count instead of a chevron alone.
     expect(find.text('1 个源'), findsOneWidget);
-
-    // 第三方环境插件配置 (1.1.9) pushed this group below the first screen.
-    await tester.ensureVisible(find.text('数据与存储'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('数据与存储'));
     await tester.pumpAndSettle();
 
@@ -791,7 +796,11 @@ void main() {
 
     await tester.tap(find.text('设置').first);
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('数据与存储'));
+    await tester.scrollUntilVisible(
+      find.text('数据与存储'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('数据与存储'));
     await tester.pumpAndSettle();

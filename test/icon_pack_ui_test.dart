@@ -55,7 +55,11 @@ Future<void> _openIconPacksPage(WidgetTester tester, AppStore store) async {
   await tester.pump(const Duration(milliseconds: 900));
   await tester.tap(find.text('设置').first);
   await tester.pumpAndSettle();
-  await tester.ensureVisible(find.text('数据与存储'));
+  await tester.scrollUntilVisible(
+      find.text('数据与存储'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
   await tester.pumpAndSettle();
   await tester.tap(find.text('数据与存储'));
   await tester.pumpAndSettle();

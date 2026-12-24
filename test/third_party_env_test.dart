@@ -29,7 +29,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     await tester.tap(find.text('设置').first);
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('第三方环境插件配置'));
+    await tester.scrollUntilVisible(
+      find.text('第三方环境插件配置'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('第三方环境插件配置'));
     await tester.pumpAndSettle();
@@ -72,6 +76,13 @@ void main() {
     // 首页设置卡同样跟随真实状态刷新。
     final header = LcbPageHeaderScope.of(tester.element(find.byType(SettingsPage)));
     header.goBack();
+    await tester.pumpAndSettle();
+    // 设置根页按安卓原版分组后，这一行又在首屏之外：先滚进去再断言。
+    await tester.scrollUntilVisible(
+      find.text('第三方环境插件配置'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     await tester.pumpAndSettle();
     expect(find.text('已安装'), findsOneWidget);
 

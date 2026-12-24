@@ -22,7 +22,11 @@ void main() {
     await _pumpApp(tester);
     await tester.tap(find.text('设置').first);
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('用户协议'));
+    await tester.scrollUntilVisible(
+      find.text('用户协议'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('用户协议'));
     await tester.pumpAndSettle();

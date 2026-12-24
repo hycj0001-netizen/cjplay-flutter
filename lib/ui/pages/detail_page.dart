@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 
 import '../../core/store_scope.dart';
 import '../widgets/comments_dialog.dart';
+import '../widgets/choice_dialog.dart' show showLcbChoiceDialog;
 import '../widgets/detail_action_dialogs.dart';
+import '../widgets/manual_scrape_dialog.dart' show showManualScrapeDialog;
 import '../../core/theme.dart';
 import '../../models/models.dart';
 import '../../services/ai/title_clean_display.dart';
@@ -192,6 +194,17 @@ class _DetailPageState extends State<DetailPage> {
   /// Episode chip: plays the selected episode (its index within the full list).
   void _onPlayEpisode(int index) => widget.onPlay?.call(index, _line);
 
+  /// 安卓原版详情页的「匹配 TMDB」：打开手动刮削弹框，真实搜索并落库。
+  Future<void> _openTmdbMatch() async {
+    final store = StoreScope.of(context);
+    final changed = await showManualScrapeDialog(
+      context,
+      item.title,
+      store: store,
+    );
+    if (changed) widget.onRetryDetail?.call();
+  }
+
   /// Line chip: switches the selected play line and re-opens the grid on its
   /// first page.
   void _onSelectLine(int line) {
@@ -308,6 +321,7 @@ class _DetailPageState extends State<DetailPage> {
                 );
               },
               onComments: () => showCommentsDialog(context),
+              onTmdb: _openTmdbMatch,
             ),
             Padding(
               padding: EdgeInsets.fromLTRB(pad, 25, pad, 0),
@@ -398,6 +412,7 @@ class _Hero extends StatelessWidget {
     required this.onDownload,
     required this.onFollow,
     required this.onComments,
+    required this.onTmdb,
   });
 
   final MediaItem item;
@@ -409,6 +424,7 @@ class _Hero extends StatelessWidget {
   final VoidCallback onDownload;
   final VoidCallback onFollow;
   final VoidCallback onComments;
+  final VoidCallback onTmdb;
 
   @override
   Widget build(BuildContext context) {
@@ -515,6 +531,7 @@ class _Hero extends StatelessWidget {
                         onDownload: onDownload,
                         onFollow: onFollow,
                         onComments: onComments,
+                        onTmdb: onTmdb,
                       ),
                     ],
                   ),
@@ -622,6 +639,7 @@ class _Hero extends StatelessWidget {
                 onDownload: onDownload,
                 onFollow: onFollow,
                 onComments: onComments,
+                onTmdb: onTmdb,
               ),
             ],
           ),
@@ -747,6 +765,7 @@ class _ActionRow extends StatelessWidget {
     required this.onDownload,
     required this.onFollow,
     required this.onComments,
+    required this.onTmdb,
   });
 
   final String resumeLabel;
@@ -757,6 +776,25 @@ class _ActionRow extends StatelessWidget {
   final VoidCallback onDownload;
   final VoidCallback onFollow;
   final VoidCallback onComments;
+  final VoidCallback onTmdb;
+
+  /// 安卓原版把「换平台 / 收藏 / 评论」收进「更多操作」；常用动作仍留在行上。
+  Future<void> _showMore(BuildContext context) async {
+    final picked = await showLcbChoiceDialog<String>(
+      context: context,
+      title: '更多操作',
+      options: const [
+        (value: 'platform', label: '换平台', hint: '在其他来源里找同名作品'),
+        (value: 'favorite', label: '收藏', hint: '加入收藏夹，可随时取回'),
+        (value: 'comments', label: '评论', hint: '查看豆瓣与 Bangumi 评论'),
+      ],
+      isCurrent: (_) => false,
+      showCheck: false,
+    );
+    if (picked == 'platform') onPlatform();
+    if (picked == 'favorite') onFavorite();
+    if (picked == 'comments') onComments();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -771,9 +809,9 @@ class _ActionRow extends StatelessWidget {
           onTap: onPlay,
         ),
         _PillButton(
-          label: '换平台',
-          icon: CupertinoIcons.search,
-          onTap: onPlatform,
+          label: '匹配 TMDB',
+          icon: CupertinoIcons.film,
+          onTap: onTmdb,
         ),
         _PillButton(
           label: '下载',
@@ -781,19 +819,14 @@ class _ActionRow extends StatelessWidget {
           onTap: onDownload,
         ),
         _PillButton(
-          label: '收藏',
-          icon: favorite ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
-          onTap: onFavorite,
-        ),
-        _PillButton(
-          label: '追更',
+          label: '追剧',
           icon: CupertinoIcons.calendar,
           onTap: onFollow,
         ),
         _PillButton(
-          label: '评论',
-          icon: CupertinoIcons.chat_bubble_2,
-          onTap: onComments,
+          label: '更多操作',
+          icon: CupertinoIcons.ellipsis,
+          onTap: () => _showMore(context),
         ),
       ],
     );

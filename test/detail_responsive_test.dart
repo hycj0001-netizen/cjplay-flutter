@@ -83,15 +83,15 @@ void main() {
       return sizes;
     }
 
-    // 宽屏：6 个按钮一行，高度就是一个 pill 的 42。
+    // 宽屏：5 个按钮一行（继续/匹配 TMDB/下载/追剧/更多操作），高度就是一个 pill 的 42。
     await pumpDetail(tester, 1840, makeItem());
     expect(actionSize(1840).height, 42);
     final wide = pillSizes();
-    expect(wide, hasLength(6));
+    expect(wide, hasLength(5));
     // 每个 pill 按内容宽度，而不是被 Wrap 撑满整行。
     expect(wide.every((s) => s.width < 200), isTrue,
         reason: 'pill 应保持内容宽度，实际 ${wide.map((s) => s.width).toList()}');
-    // 首个「继续 第01集」最宽，其余在 90~120 之间。
+    // 首个「继续 第01集」最宽。
     expect(wide.first.width, greaterThan(wide.last.width));
 
     // 窄屏：同样的按钮内容宽度不变，但换成多行。
