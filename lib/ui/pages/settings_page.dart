@@ -340,10 +340,10 @@ class _SettingsPageState extends State<SettingsPage> {
   /// owning sub-page so a tap jumps there instead of merely closing search.
   static const _rootSearchTargets = {
     '外观': '外观',
+    '播放': '播放',
     '首页与导航': '首页与导航',
     '组件': '组件',
     '搜索与输入': '搜索与输入',
-    '播放': '播放',
     '媒体徽章': '媒体徽章',
     '站源管理': '站源管理',
     'TMDB 设置': 'TMDB',
@@ -729,17 +729,39 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
         ),
         const SizedBox(height: 23),
-        const _GroupLabel('通用'),
+        // 安卓原版「播放与显示」：播放设置、弹幕服务、媒体徽章与界面和功能。
+        const _GroupLabel('播放与显示'),
         _Group(
           rows: [
+            _Row(
+              icon: CupertinoIcons.play_rectangle_fill,
+              color: LcbColors.sysPink,
+              title: '播放',
+              subtitle: '播放设置：手势、倍速、字幕、弹幕服务、短剧预载',
+              onTap: () => _open('播放'),
+            ),
+            _Row(
+              icon: CupertinoIcons.rosette,
+              color: LcbColors.sysPurple,
+              title: '媒体徽章',
+              subtitle: '4K、杜比、HDR 等规格徽章的开关、显示位置和徽章包',
+              value: '内置',
+              onTap: () => _open('媒体徽章'),
+            ),
             _Row(
               icon: CupertinoIcons.wand_stars,
               color: LcbColors.sysIndigo,
               title: '外观',
-              subtitle: '深浅色、强调色、液态玻璃、状态栏',
+              subtitle: '界面和功能：深浅色、强调色、液态玻璃、状态栏',
               value: '自动',
               onTap: () => _open('外观'),
             ),
+          ],
+        ),
+        const SizedBox(height: 23),
+        const _GroupLabel('首页与组件'),
+        _Group(
+          rows: [
             _Row(
               icon: CupertinoIcons.house_fill,
               color: LcbColors.sysOrange,
@@ -761,21 +783,6 @@ class _SettingsPageState extends State<SettingsPage> {
               title: '搜索与输入',
               subtitle: '平台列表布局、聚合搜索、遥控器键盘',
               onTap: () => _open('搜索与输入'),
-            ),
-            _Row(
-              icon: CupertinoIcons.play_rectangle_fill,
-              color: LcbColors.sysPink,
-              title: '播放',
-              subtitle: '手势、弹幕、倍速、字幕、短剧预载',
-              onTap: () => _open('播放'),
-            ),
-            _Row(
-              icon: CupertinoIcons.rosette,
-              color: LcbColors.sysPurple,
-              title: '媒体徽章',
-              subtitle: '4K、杜比、HDR 等规格徽章的开关、显示位置和徽章包',
-              value: '内置',
-              onTap: () => _open('媒体徽章'),
             ),
           ],
         ),

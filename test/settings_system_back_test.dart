@@ -77,7 +77,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.text('通用'),
+      find.text('播放与显示'),
       findsOneWidget,
       reason: '返回键应从外观子页回到设置根页，而不是退出整个 app',
     );
@@ -89,7 +89,7 @@ void main() {
     await tester.tap(find.text('设置').first);
     await tester.pumpAndSettle();
 
-    expect(find.text('通用'), findsOneWidget);
+    expect(find.text('播放与显示'), findsOneWidget);
     final scopes = find.byWidgetPredicate((w) => w is PopScope);
     expect(scopes, findsWidgets, reason: '设置页应有 PopScope 处理系统返回键');
     // 根页 canPop=true：返回键交给系统（退出 app），这里不拦截。
@@ -154,6 +154,6 @@ void main() {
 
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('通用'), findsOneWidget, reason: '播放 → 根页');
+    expect(find.text('播放与显示'), findsOneWidget, reason: '播放 → 根页');
   });
 }

@@ -19,7 +19,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     await tester.tap(find.text('设置').first);
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('推送识别'));
+    // 设置根页顶部新增内容/播放与显示分组后，「推送识别」落到懒加载视口外，
+    // 未构建的行 ensureVisible 找不到，必须先滚动把它带进视口。
+    await tester.scrollUntilVisible(
+      find.text('推送识别'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('推送识别'));
     await tester.pumpAndSettle();

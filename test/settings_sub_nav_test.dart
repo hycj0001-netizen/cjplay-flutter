@@ -105,7 +105,7 @@ void main() {
     await tester.tap(find.text('设置').first);
     await tester.pumpAndSettle();
 
-    expect(find.text('通用'), findsOneWidget);
+    expect(find.text('播放与显示'), findsOneWidget);
     expect(find.text('外观'), findsOneWidget);
     expect(find.text('轮椅加载动画'), findsNothing);
     expect(find.byIcon(Icons.arrow_back), findsNothing);
