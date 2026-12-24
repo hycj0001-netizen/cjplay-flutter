@@ -1,0 +1,877 @@
+import 'dart:async';
+
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:flutter/material.dart';
+
+import '../../core/store_scope.dart';
+import '../../core/nav.dart';
+import '../../core/theme.dart';
+import '../../models/models.dart';
+import '../../services/store.dart';
+import '../../services/watch_activity_store.dart';
+import 'common_pages.dart';
+import 'follow_calendar_page.dart';
+
+/// 安卓原版风格「我的」：本周日期条 + 观看活动卡片（今天 / 最近7天 / 本月观看）
+/// + 最近观看与历史/收藏/追剧入口。
+///
+/// 手机窄屏走这一页；宽屏仍保留原来的三标签媒体库页面，避免桌面操作退化。
+class ArcaneMinePage extends StatefulWidget {
+  const ArcaneMinePage({super.key});
+
+  @override
+  State<ArcaneMinePage> createState() => _ArcaneMinePageState();
+}
+
+class _ArcaneMinePageState extends State<ArcaneMinePage> {
+  final WatchActivityStore _watch = WatchActivityStore.instance;
+  final PageController _cardController = PageController(
+    viewportFraction: 0.985,
+  );
+  late DateTime _selectedDay;
+  int _cardIndex = 0;
+
+  /// 0 = 观看活动主页；1 = 历史观看；2 = 我的收藏；3 = 追剧日历。
+  int _panel = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    _selectedDay = DateTime(now.year, now.month, now.day);
+    _watch.addListener(_onWatchChanged);
+    unawaited(_watch.ensureLoaded());
+  }
+
+  @override
+  void dispose() {
+    _watch.removeListener(_onWatchChanged);
+    _cardController.dispose();
+    super.dispose();
+  }
+
+  void _onWatchChanged() {
+    if (mounted) setState(() {});
+  }
+
+  static DateTime _dayOnly(DateTime value) =>
+      DateTime(value.year, value.month, value.day);
+
+  static bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  static DateTime _weekStart(DateTime day) =>
+      day.subtract(Duration(days: day.weekday % 7));
+
+  void _openPanel(int panel, AppStore store) {
+    if (panel == 1) store.setMineTab(lcbMineTabHistory);
+    if (panel == 2) store.setMineTab(lcbMineTabFavorites);
+    if (panel == 3) store.setMineTab(lcbMineTabFollow);
+    setState(() => _panel = panel);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = StoreScope.of(context);
+    final dark = LcbColors.isDark;
+    switch (_panel) {
+      case 1:
+        return _PanelFrame(
+          title: '历史观看',
+          onBack: () => setState(() => _panel = 0),
+          child: const HistoryPage(),
+        );
+      case 2:
+        return _PanelFrame(
+          title: '我的收藏',
+          onBack: () => setState(() => _panel = 0),
+          child: const FavoritesPage(),
+        );
+      case 3:
+        return _PanelFrame(
+          title: '追剧日历',
+          onBack: () => setState(() => _panel = 0),
+          child: const FollowCalendarPage(),
+        );
+    }
+    final today = _dayOnly(DateTime.now());
+    final weekStart = _weekStart(today);
+    final selected = _selectedDay;
+    final history = store.history;
+    final recent = [...history]
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    const weekdayLabels = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: dark
+              ? const [Color(0xFF121720), Color(0xFF0D1118)]
+              : const [Color(0xFFF8FAFF), Color(0xFFECF2FA)],
+        ),
+      ),
+      child: CustomPaint(
+        painter: _ArcaneBackdropPainter(dark: dark),
+        child: ListView(
+          key: const ValueKey('arcane-mine-list'),
+          padding: const EdgeInsets.fromLTRB(24, 10, 24, 28),
+          children: [
+            SizedBox(
+              height: 72,
+              child: Row(
+                children: [
+                  for (var i = 0; i < 7; i++)
+                    Expanded(
+                      child: _WeekDayCell(
+                        date: DateTime(
+                          weekStart.year,
+                          weekStart.month,
+                          weekStart.day + i,
+                        ),
+                        weekday: weekdayLabels[i],
+                        selected: _sameDay(
+                          DateTime(
+                            weekStart.year,
+                            weekStart.month,
+                            weekStart.day + i,
+                          ),
+                          selected,
+                        ),
+                        isToday: _sameDay(
+                          DateTime(
+                            weekStart.year,
+                            weekStart.month,
+                            weekStart.day + i,
+                          ),
+                          today,
+                        ),
+                        dark: dark,
+                        onTap: () => setState(() {
+                          _selectedDay = DateTime(
+                            weekStart.year,
+                            weekStart.month,
+                            weekStart.day + i,
+                          );
+                        }),
+                      ),
+                    ),
+                  const SizedBox(width: 6),
+                  IconButton(
+                    key: const ValueKey('arcane-mine-calendar'),
+                    tooltip: '追剧日历',
+                    icon: Icon(
+                      CupertinoIcons.calendar,
+                      size: 26,
+                      color: dark ? const Color(0xFFE7EDF7) : const Color(0xFF1F2937),
+                    ),
+                    onPressed: () => _openPanel(3, store),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 44,
+              child: Center(
+                child: Text(
+                  store.hasUnreadShortDramaUpdate ? '有新的更新' : '暂无更新',
+                  key: const ValueKey('arcane-mine-updates'),
+                  style: TextStyle(
+                    fontSize: 17,
+                    color: dark ? const Color(0xFF9AA7BA) : const Color(0xFF7C8798),
+                  ),
+                ),
+              ),
+            ),
+            SizedBox(
+              height: 248,
+              child: PageView(
+                key: const ValueKey('arcane-mine-cards'),
+                controller: _cardController,
+                onPageChanged: (i) => setState(() => _cardIndex = i),
+                children: [
+                  _ActivityCard(
+                    title: _sameDay(selected, today)
+                        ? '今天'
+                        : '${selected.month}月${selected.day}日',
+                    caption: _sameDay(selected, today)
+                        ? '${selected.month}月${selected.day}日'
+                        : weekdayLabels[selected.weekday % 7],
+                    summary: _watch.data.summarize(selected, selected),
+                    dark: dark,
+                    key: const ValueKey('arcane-activity-today'),
+                  ),
+                  _ActivityCard(
+                    title: '最近7天',
+                    caption: _rangeLabel(
+                      selected.subtract(const Duration(days: 6)),
+                      selected,
+                    ),
+                    summary: _watch.data.summarize(
+                      selected.subtract(const Duration(days: 6)),
+                      selected,
+                    ),
+                    dark: dark,
+                    key: const ValueKey('arcane-activity-week'),
+                  ),
+                  _ActivityCard(
+                    title: '本月观看',
+                    caption: '${selected.year}年${selected.month}月',
+                    summary: _watch.data.summarize(
+                      DateTime(selected.year, selected.month, 1),
+                      selected,
+                    ),
+                    dark: dark,
+                    key: const ValueKey('arcane-activity-month'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                for (var i = 0; i < 3; i++)
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    width: i == _cardIndex ? 18 : 6,
+                    height: 6,
+                    margin: const EdgeInsets.symmetric(horizontal: 3),
+                    decoration: BoxDecoration(
+                      color: i == _cardIndex
+                          ? (dark ? const Color(0xFFE7EDF7) : const Color(0xFF1F2937))
+                          : (dark ? const Color(0x33FFFFFF) : const Color(0x33707C8E)),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            _QuickRow(
+              dark: dark,
+              children: [
+                _QuickChip(
+                  icon: CupertinoIcons.time,
+                  label: '历史观看',
+                  value: '${store.history.length}',
+                  onTap: () => _openPanel(1, store),
+                  dark: dark,
+                ),
+                _QuickChip(
+                  icon: CupertinoIcons.heart,
+                  label: '我的收藏',
+                  value: '${store.favorites.length}',
+                  onTap: () => _openPanel(2, store),
+                  dark: dark,
+                ),
+                _QuickChip(
+                  icon: CupertinoIcons.calendar,
+                  label: '追剧日历',
+                  value: '',
+                  onTap: () => _openPanel(3, store),
+                  dark: dark,
+                ),
+              ],
+            ),
+            const SizedBox(height: 22),
+            Row(
+              children: [
+                Text(
+                  '最近观看',
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: dark ? const Color(0xFFF1F5FB) : const Color(0xFF1F2937),
+                  ),
+                ),
+                const Spacer(),
+                TextButton(
+                  key: const ValueKey('arcane-mine-all-history'),
+                  onPressed: () => _openPanel(1, store),
+                  child: Text(
+                    '全部',
+                    style: TextStyle(
+                      color: dark ? const Color(0xFFAFC3DE) : const Color(0xFF53657C),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (recent.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 18),
+                child: Text(
+                  '暂无观看记录',
+                  style: TextStyle(
+                    fontSize: 15,
+                    color: dark ? const Color(0xFF8D9BB0) : const Color(0xFF7C8798),
+                  ),
+                ),
+              )
+            else
+              for (final entry in recent.take(4))
+                _RecentWatchTile(entry: entry, dark: dark),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static String _rangeLabel(DateTime start, DateTime end) {
+    if (start.year == end.year && start.month == end.month) {
+      return '${start.month}月${start.day}日 - ${end.day}日';
+    }
+    return '${start.month}月${start.day}日 - ${end.month}月${end.day}日';
+  }
+}
+
+class _WeekDayCell extends StatelessWidget {
+  const _WeekDayCell({
+    required this.date,
+    required this.weekday,
+    required this.selected,
+    required this.isToday,
+    required this.dark,
+    required this.onTap,
+  });
+
+  final DateTime date;
+  final String weekday;
+  final bool selected;
+  final bool isToday;
+  final bool dark;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = dark ? const Color(0xFFF1F5FB) : const Color(0xFF1F2937);
+    final quiet = dark ? const Color(0xFF9AA7BA) : const Color(0xFF7C8798);
+    final activeWeekday = dark ? const Color(0xFFE98CA8) : const Color(0xFFD76C8B);
+    return InkWell(
+      key: ValueKey('arcane-day-${date.month}-${date.day}'),
+      borderRadius: BorderRadius.circular(18),
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 2),
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        decoration: BoxDecoration(
+          color: selected
+              ? (dark ? const Color(0x33FFFFFF) : const Color(0xFFE4E8EF))
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '${date.day}',
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    color: ink,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  weekday,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: selected ? activeWeekday : quiet,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ActivityCard extends StatelessWidget {
+  const _ActivityCard({
+    super.key,
+    required this.title,
+    required this.caption,
+    required this.summary,
+    required this.dark,
+  });
+
+  final String title;
+  final String caption;
+  final WatchRangeSummary summary;
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = dark ? const Color(0xFFF1F5FB) : const Color(0xFF1F2937);
+    final quiet = dark ? const Color(0xFF9AA7BA) : const Color(0xFF737F90);
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 2),
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(
+          color: dark ? const Color(0x33FFFFFF) : const Color(0xCFFFFFFF),
+        ),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: dark
+              ? const [Color(0x332A3445), Color(0x1F131A25)]
+              : const [Color(0xF2FFFFFF), Color(0xD9E8EDF4)],
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: dark ? const Color(0x33000000) : const Color(0x1432465E),
+            blurRadius: 22,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w500,
+                    color: quiet,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    caption,
+                    maxLines: 1,
+                    style: TextStyle(fontSize: 14, color: quiet),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const Spacer(),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Text(
+                            summary.hours.toStringAsFixed(2),
+                            style: TextStyle(
+                              fontSize: 40,
+                              height: 1.0,
+                              fontWeight: FontWeight.w700,
+                              color: ink,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '小时',
+                            style: TextStyle(fontSize: 16, color: quiet),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Text(
+                            '${summary.movies}',
+                            style: TextStyle(
+                              fontSize: 28,
+                              height: 1.05,
+                              fontWeight: FontWeight.w500,
+                              color: ink,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '部电影',
+                            style: TextStyle(fontSize: 15, color: quiet),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Text(
+                            '${summary.episodes}',
+                            style: TextStyle(
+                              fontSize: 28,
+                              height: 1.05,
+                              fontWeight: FontWeight.w500,
+                              color: ink,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '集剧',
+                            style: TextStyle(fontSize: 15, color: quiet),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 1,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      height: 64,
+                      width: double.infinity,
+                      child: CustomPaint(
+                        painter: _HourlyDotsPainter(
+                          hourly: summary.hourly,
+                          dark: dark,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        for (final (i, label) in [
+                          '00:00',
+                          '12:00',
+                          '24:00',
+                        ].indexed)
+                          Expanded(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: i == 0
+                                  ? Alignment.centerLeft
+                                  : (i == 1
+                                        ? Alignment.center
+                                        : Alignment.centerRight),
+                              child: Text(
+                                label,
+                                style: TextStyle(fontSize: 11, color: quiet),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 24 列小圆点构成的柱状图：每列最多 8 个点，按该小时观看秒数占比点亮。
+class _HourlyDotsPainter extends CustomPainter {
+  _HourlyDotsPainter({required this.hourly, required this.dark});
+
+  final List<int> hourly;
+  final bool dark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final maxValue = hourly.fold<int>(0, (a, b) => b > a ? b : a);
+    final idle = Paint()
+      ..color = dark ? const Color(0x33FFFFFF) : const Color(0x4D738199);
+    final active = Paint()
+      ..color = dark ? const Color(0xFFAFC8EC) : const Color(0xFF2C4868);
+    const rows = 8;
+    final colWidth = size.width / 24;
+    final radius = (colWidth * 0.26).clamp(1.0, 2.4);
+    final rowStep = size.height / rows;
+    for (var h = 0; h < 24; h++) {
+      final value = h < hourly.length ? hourly[h] : 0;
+      final litRows = maxValue <= 0
+          ? 0
+          : ((value / maxValue) * rows).ceil().clamp(0, rows);
+      for (var r = 0; r < rows; r++) {
+        final cx = h * colWidth + colWidth / 2;
+        final cy = size.height - (r + 0.5) * rowStep;
+        canvas.drawCircle(
+          Offset(cx, cy),
+          radius,
+          r < litRows ? active : idle,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _HourlyDotsPainter oldDelegate) =>
+      oldDelegate.hourly != hourly || oldDelegate.dark != dark;
+}
+
+class _QuickRow extends StatelessWidget {
+  const _QuickRow({required this.dark, required this.children});
+
+  final bool dark;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        for (var i = 0; i < children.length; i++) ...[
+          if (i > 0) const SizedBox(width: 10),
+          Expanded(child: children[i]),
+        ],
+      ],
+    );
+  }
+}
+
+class _QuickChip extends StatelessWidget {
+  const _QuickChip({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.onTap,
+    required this.dark,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+  final VoidCallback onTap;
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = dark ? const Color(0xFFE7EDF7) : const Color(0xFF243246);
+    final quiet = dark ? const Color(0xFF9AA7BA) : const Color(0xFF748196);
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: ValueKey('arcane-mine-chip-$label'),
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            color: dark
+                ? const Color(0x24FFFFFF)
+                : const Color(0xCCFFFFFF),
+            border: Border.all(
+              color: dark ? const Color(0x26FFFFFF) : const Color(0x99FFFFFF),
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 22, color: ink),
+              const SizedBox(height: 6),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  value.isEmpty ? label : '$label $value',
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: quiet,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RecentWatchTile extends StatelessWidget {
+  const _RecentWatchTile({required this.entry, required this.dark});
+
+  final HistoryEntry entry;
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = dark ? const Color(0xFFE7EDF7) : const Color(0xFF1F2937);
+    final quiet = dark ? const Color(0xFF9AA7BA) : const Color(0xFF7C8798);
+    final percent = (entry.progress * 100).round();
+    final time = DateTime.fromMillisecondsSinceEpoch(entry.updatedAt);
+    final stamp =
+        '${time.month.toString().padLeft(2, '0')}-${time.day.toString().padLeft(2, '0')} '
+        '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: dark ? const Color(0x24FFFFFF) : const Color(0xCCFFFFFF),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: dark ? const Color(0x22FFFFFF) : const Color(0x99FFFFFF),
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: dark ? const Color(0x33FFFFFF) : const Color(0xFFE7EDF5),
+            ),
+            child: Icon(
+              entry.isFavorite ? CupertinoIcons.heart_fill : CupertinoIcons.play_arrow,
+              size: 20,
+              color: dark ? const Color(0xFFE7EDF7) : const Color(0xFF3E5876),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  entry.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: ink,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${entry.episode.isEmpty ? '正片' : entry.episode} · 已看 $percent% · $stamp',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: quiet),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PanelFrame extends StatelessWidget {
+  const _PanelFrame({
+    required this.title,
+    required this.onBack,
+    required this.child,
+  });
+
+  final String title;
+  final VoidCallback onBack;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = LcbColors.isDark;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 4, 16, 4),
+          child: Row(
+            children: [
+              IconButton(
+                key: const ValueKey('arcane-mine-panel-back'),
+                onPressed: onBack,
+                icon: const Icon(CupertinoIcons.chevron_back),
+                color: dark ? const Color(0xFFE7EDF7) : const Color(0xFF243246),
+              ),
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w700,
+                  color: dark ? const Color(0xFFF1F5FB) : const Color(0xFF1F2937),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(child: child),
+      ],
+    );
+  }
+}
+
+/// 安卓原版浅色「我的」背景上的斜向柔和光带。
+class _ArcaneBackdropPainter extends CustomPainter {
+  _ArcaneBackdropPainter({required this.dark});
+
+  final bool dark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = dark ? const Color(0x12FFFFFF) : const Color(0x8CFFFFFF);
+    final path = Path()
+      ..moveTo(size.width * 0.55, -20)
+      ..lineTo(size.width + 40, -20)
+      ..lineTo(size.width + 40, size.height * 0.46)
+      ..close();
+    canvas.drawPath(path, paint);
+    final second = Paint()
+      ..color = dark ? const Color(0x0FFFFFFF) : const Color(0x66E3ECF9);
+    final band = Path()
+      ..moveTo(-40, size.height * 0.56)
+      ..lineTo(size.width * 0.52, size.height * 0.30)
+      ..lineTo(size.width * 0.66, size.height * 0.46)
+      ..lineTo(-40, size.height * 0.86)
+      ..close();
+    canvas.drawPath(band, second);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ArcaneBackdropPainter oldDelegate) =>
+      oldDelegate.dark != dark;
+}

@@ -26,6 +26,7 @@ import '../services/track_choice.dart';
 import '../services/widgets/widget_center.dart';
 import 'custom/custom_home.dart';
 import 'pages/common_pages.dart';
+import 'pages/arcane_mine_page.dart';
 import 'pages/detail_page.dart';
 import 'pages/grid_page.dart';
 import 'pages/home_page.dart';
@@ -1256,6 +1257,9 @@ class _ShellState extends State<Shell> {
       case LcbPage.favorites:
       case LcbPage.history:
       case LcbPage.mine:
+        if (MediaQuery.sizeOf(context).width < 600) {
+          return const ArcaneMinePage();
+        }
         return const MinePage();
       case LcbPage.settings:
         return SettingsPage(
@@ -2194,7 +2198,23 @@ class _HeaderContent extends StatelessWidget {
         );
       case LcbPage.favorites:
       case LcbPage.history:
+        return _MineHeaderTabs(
+          onClearHistory: () => _confirmClearHistory(context),
+          onDeleteSelectedHistory: () =>
+              _confirmDeleteSelectedHistory(context),
+          compact: compact,
+        );
       case LcbPage.mine:
+        if (compact) {
+          return LText(
+            header.title,
+            style: TextStyle(
+              fontSize: LcbType.heading,
+              fontWeight: FontWeight.w600,
+              color: LcbColors.text,
+            ),
+          );
+        }
         return _MineHeaderTabs(
           onClearHistory: () => _confirmClearHistory(context),
           onDeleteSelectedHistory: () =>

@@ -1,0 +1,302 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// 某一天的观看活动：真实播放秒数、按小时分布、当天看过的电影/剧集集合。
+///
+/// 对齐 Arcane mod「我的 → 观看活动」卡片的三个数字：小时、部电影、集剧，
+/// 以及 24 小时柱状图。集合只保留稳定标识（电影用片名，剧集用「片名|集序号」），
+/// 同一天重复播放同一部电影 / 同一集不会重复计数。
+class WatchDay {
+  WatchDay({
+    this.seconds = 0,
+    List<int>? hourly,
+    Set<String>? movies,
+    Set<String>? episodes,
+  }) : hourly = hourly ?? List<int>.filled(24, 0),
+       movies = movies ?? <String>{},
+       episodes = episodes ?? <String>{};
+
+  int seconds;
+  final List<int> hourly;
+  final Set<String> movies;
+  final Set<String> episodes;
+
+  bool get isActive => seconds > 0 || movies.isNotEmpty || episodes.isNotEmpty;
+
+  Map<String, dynamic> toJson() => {
+    's': seconds,
+    'h': hourly,
+    'm': movies.toList(),
+    'e': episodes.toList(),
+  };
+
+  factory WatchDay.fromJson(Map<String, dynamic> json) {
+    final hourly = List<int>.filled(24, 0);
+    final rawHourly = json['h'];
+    if (rawHourly is List) {
+      for (var i = 0; i < 24 && i < rawHourly.length; i++) {
+        final value = rawHourly[i];
+        hourly[i] = value is num ? value.toInt() : 0;
+      }
+    }
+    final movies = <String>{};
+    final rawMovies = json['m'];
+    if (rawMovies is List) {
+      for (final item in rawMovies) {
+        if (item is String && item.isNotEmpty) movies.add(item);
+      }
+    }
+    final episodes = <String>{};
+    final rawEpisodes = json['e'];
+    if (rawEpisodes is List) {
+      for (final item in rawEpisodes) {
+        if (item is String && item.isNotEmpty) episodes.add(item);
+      }
+    }
+    return WatchDay(
+      seconds: json['s'] is num ? (json['s'] as num).toInt() : 0,
+      hourly: hourly,
+      movies: movies,
+      episodes: episodes,
+    );
+  }
+}
+
+/// 多天观看活动的纯数据模型（无插件依赖，方便单测）。
+class WatchActivityData {
+  WatchActivityData({Map<String, WatchDay>? days})
+    : days = days ?? <String, WatchDay>{};
+
+  /// `yyyy-MM-dd` → 当天活动。
+  final Map<String, WatchDay> days;
+
+  static String dayKey(DateTime date) {
+    final y = date.year.toString().padLeft(4, '0');
+    final m = date.month.toString().padLeft(2, '0');
+    final d = date.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  WatchDay dayOf(DateTime date) => days[dayKey(date)] ?? WatchDay();
+
+  void record({
+    required DateTime now,
+    int seconds = 0,
+    String title = '',
+    bool isSeries = false,
+    String? episodeKey,
+  }) {
+    final key = dayKey(now);
+    final day = days.putIfAbsent(key, WatchDay.new);
+    if (seconds > 0) {
+      final normalized = seconds.clamp(0, 86400);
+      day.seconds += normalized;
+      final hour = now.hour.clamp(0, 23);
+      day.hourly[hour] += normalized;
+    }
+    final cleanTitle = title.trim();
+    if (cleanTitle.isNotEmpty) {
+      if (isSeries) {
+        final ep = (episodeKey ?? '').trim();
+        day.episodes.add(ep.isEmpty ? cleanTitle : '$cleanTitle|$ep');
+      } else {
+        day.movies.add(cleanTitle);
+      }
+    }
+    _prune(now);
+  }
+
+  void _prune(DateTime now) {
+    final cutoff = DateTime(now.year, now.month, now.day)
+        .subtract(const Duration(days: 180));
+    final cutoffKey = dayKey(cutoff);
+    days.removeWhere((key, _) => key.compareTo(cutoffKey) < 0);
+  }
+
+  /// 从 [start] 到 [now]（含首尾自然日）的聚合。
+  WatchRangeSummary summarize(DateTime start, DateTime now) {
+    final from = DateTime(start.year, start.month, start.day);
+    final to = DateTime(now.year, now.month, now.day);
+    var seconds = 0;
+    final hourly = List<int>.filled(24, 0);
+    final movies = <String>{};
+    final episodes = <String>{};
+    var cursor = from;
+    while (!cursor.isAfter(to)) {
+      final day = days[dayKey(cursor)];
+      if (day != null) {
+        seconds += day.seconds;
+        for (var i = 0; i < 24; i++) {
+          hourly[i] += day.hourly[i];
+        }
+        movies.addAll(day.movies);
+        episodes.addAll(day.episodes);
+      }
+      cursor = DateTime(cursor.year, cursor.month, cursor.day + 1);
+    }
+    return WatchRangeSummary(
+      seconds: seconds,
+      hourly: hourly,
+      movies: movies.length,
+      episodes: episodes.length,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'v': 1,
+    'days': {for (final entry in days.entries) entry.key: entry.value.toJson()},
+  };
+
+  factory WatchActivityData.fromJson(Map<String, dynamic> json) {
+    final result = WatchActivityData();
+    final rawDays = json['days'];
+    if (rawDays is Map) {
+      for (final entry in rawDays.entries) {
+        final key = entry.key;
+        final value = entry.value;
+        if (key is String && value is Map) {
+          result.days[key] = WatchDay.fromJson(
+            Map<String, dynamic>.from(value),
+          );
+        }
+      }
+    }
+    return result;
+  }
+}
+
+/// 一个时间段的观看汇总（今天 / 最近 7 天 / 本月观看）。
+class WatchRangeSummary {
+  const WatchRangeSummary({
+    required this.seconds,
+    required this.hourly,
+    required this.movies,
+    required this.episodes,
+  });
+
+  final int seconds;
+  final List<int> hourly;
+  final int movies;
+  final int episodes;
+
+  double get hours => seconds / 3600.0;
+
+  /// 24 小时分布里最大的一格，供小柱状图归一化；全 0 时返回 0。
+  int get maxHourly {
+    var max = 0;
+    for (final value in hourly) {
+      if (value > max) max = value;
+    }
+    return max;
+  }
+}
+
+/// 全局观看活动存储：播放页每秒上报真实播放秒数；「我的」页读取/监听。
+class WatchActivityStore extends ChangeNotifier {
+  WatchActivityStore._();
+
+  static final WatchActivityStore instance = WatchActivityStore._();
+
+  static const _prefsKey = 'flutter.arcaneWatchActivity';
+
+  WatchActivityData _data = WatchActivityData();
+  bool _loaded = false;
+  Future<void>? _loading;
+  Timer? _saveTimer;
+  SharedPreferences? _prefs;
+
+  WatchActivityData get data => _data;
+  bool get loaded => _loaded;
+
+  Future<void> ensureLoaded() {
+    if (_loaded) return Future<void>.value();
+    return _loading ??= _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _prefs = prefs;
+      final raw = prefs.getString(_prefsKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          _data = WatchActivityData.fromJson(
+            Map<String, dynamic>.from(decoded),
+          );
+        }
+      }
+    } on Object {
+      // 没有插件/旧数据损坏时退回空数据，绝不影响播放。
+      _data = WatchActivityData();
+    }
+    _loaded = true;
+    notifyListeners();
+  }
+
+  /// 播放页每秒调用一次。[seconds] 为真实经过的播放秒数。
+  Future<void> record({
+    required int seconds,
+    required String title,
+    bool isSeries = false,
+    String? episodeKey,
+    DateTime? now,
+  }) async {
+    await ensureLoaded();
+    final at = now ?? DateTime.now();
+    _data.record(
+      now: at,
+      seconds: seconds,
+      title: title,
+      isSeries: isSeries,
+      episodeKey: episodeKey,
+    );
+    notifyListeners();
+    _scheduleSave();
+  }
+
+  void _scheduleSave() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(seconds: 2), () {
+      unawaited(flush());
+    });
+  }
+
+  Future<void> flush() async {
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    try {
+      final prefs = _prefs ?? await SharedPreferences.getInstance();
+      _prefs = prefs;
+      await prefs.setString(_prefsKey, jsonEncode(_data.toJson()));
+    } on Object {
+      // 持久化失败不影响内存统计。
+    }
+  }
+
+  /// 测试用：重置内存/加载状态并写入给定数据。
+  @visibleForTesting
+  Future<void> resetForTests({WatchActivityData? data}) async {
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    _prefs = null;
+    _loaded = true;
+    _loading = null;
+    _data = data ?? WatchActivityData();
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _prefs = prefs;
+      if (data == null) {
+        await prefs.remove(_prefsKey);
+      } else {
+        await prefs.setString(_prefsKey, jsonEncode(data.toJson()));
+      }
+    } on Object {
+      // 测试未初始化插件时忽略。
+    }
+  }
+}

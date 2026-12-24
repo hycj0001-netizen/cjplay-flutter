@@ -1,0 +1,86 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:lai_cui_ba/main.dart';
+import 'package:lai_cui_ba/services/store.dart';
+import 'package:lai_cui_ba/services/watch_activity_store.dart';
+
+void main() {
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    await WatchActivityStore.instance.resetForTests();
+  });
+
+  tearDown(() async {
+    await WatchActivityStore.instance.flush();
+    await WatchActivityStore.instance.resetForTests();
+  });
+
+  Future<AppStore> pumpPhone(WidgetTester tester, {Size? size}) async {
+    tester.view.physicalSize = size ?? const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final store = await AppStore.load();
+    await tester.pumpWidget(LcbApp(store: store));
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.tap(find.byKey(const ValueKey('shell-nav-item-mine')));
+    await tester.pumpAndSettle();
+    return store;
+  }
+
+  testWidgets('手机我的页：安卓原版观看活动布局且真实显示统计', (tester) async {
+    await pumpPhone(tester);
+    expect(find.byKey(const ValueKey('arcane-mine-list')), findsOneWidget);
+    expect(find.byKey(const ValueKey('arcane-mine-updates')), findsOneWidget);
+    expect(find.text('暂无更新'), findsOneWidget);
+    expect(find.byKey(const ValueKey('arcane-mine-cards')), findsOneWidget);
+    expect(find.byKey(const ValueKey('arcane-activity-today')), findsOneWidget);
+    expect(find.text('今天'), findsOneWidget);
+    expect(find.text('0.00'), findsWidgets);
+    expect(find.text('小时'), findsWidgets);
+    expect(find.text('部电影'), findsWidgets);
+    expect(find.text('集剧'), findsWidgets);
+    expect(find.text('00:00'), findsWidgets);
+    expect(find.text('24:00'), findsWidgets);
+    expect(find.byKey(const ValueKey('arcane-mine-calendar')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // 记录 72 秒后今天卡片应变为 0.02 小时；最近7天也包含这 72 秒。
+    final now = DateTime.now();
+    await WatchActivityStore.instance.record(
+      seconds: 72,
+      title: '观看测试片',
+      now: DateTime(now.year, now.month, now.day, now.hour),
+    );
+    await WatchActivityStore.instance.flush();
+    await tester.pump();
+    expect(find.text('0.02'), findsWidgets);
+    // 最近观看操作可切到历史页并返回。
+    await tester.tap(find.byKey(const ValueKey('arcane-mine-all-history')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('arcane-mine-panel-back')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('arcane-mine-panel-back')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('arcane-mine-list')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('手机我的页窄屏不溢出，日期条与入口可点', (tester) async {
+    await pumpPhone(tester, size: const Size(320, 700));
+    expect(tester.takeException(), isNull);
+    final today = DateTime.now();
+    final cell = find.byKey(
+      ValueKey('arcane-day-${today.month}-${today.day}'),
+    );
+    expect(cell, findsOneWidget);
+    await tester.tap(cell);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byKey(const ValueKey('arcane-mine-chip-我的收藏')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('arcane-mine-panel-back')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}

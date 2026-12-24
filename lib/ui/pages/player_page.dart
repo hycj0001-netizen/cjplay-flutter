@@ -41,6 +41,7 @@ import '../../services/subtitle/sites.dart';
 import '../../services/track_choice.dart';
 import '../../services/track_map.dart';
 import '../../services/video_codec_guard.dart';
+import '../../services/watch_activity_store.dart';
 import '../cat_panel_launcher.dart' show openCatPanel;
 import '../widgets/skip_panel.dart';
 import '../widgets/cast_sheet.dart';
@@ -658,6 +659,11 @@ class _PlayerPageState extends State<PlayerPage> {
   Timer? _fallbackTimer;
   String? _lastOpenUrl;
 
+  /// 观看活动统计：只有真正在播放（未暂停、非直播、已有片长）时每秒累加。
+  Timer? _watchTimer;
+  DateTime _watchLast = DateTime.now();
+  int _watchPendingMs = 0;
+
   /// AI 播放诊断用的滚动日志：每 5 秒一条真实 tick，加播放器错误。
   /// 同时按需落盘（1.1.9「每次播放单独存一个日志文件」），落盘内容当场脱敏。
   final PlaybackLogBuffer _diagnoseLog = PlaybackLogBuffer();
@@ -894,6 +900,46 @@ class _PlayerPageState extends State<PlayerPage> {
     _awake.hold();
     // 弹幕高亮默认关着：进播放页不发任何弹幕请求。设置里的「显示弹幕」只是
     // 允许，真正开还是关由底栏按钮决定——原版进页面不会先弹一句要 AppId。
+    _startWatchClock();
+  }
+
+  /// 观看活动计时：只有真正在播放（未暂停、非直播、已拿到片长且未报错）
+  /// 才按真实经过的秒数累加；拖动进度条不会凭空增加观看时长。
+  void _startWatchClock() {
+    _watchLast = DateTime.now();
+    _watchPendingMs = 0;
+    _watchTimer?.cancel();
+    _watchTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      final now = DateTime.now();
+      final elapsed = now.difference(_watchLast);
+      _watchLast = now;
+      if (!mounted) return;
+      final counting =
+          _playing &&
+          !widget.isLive &&
+          _duration > Duration.zero &&
+          _openError == null;
+      if (!counting) {
+        _watchPendingMs = 0;
+        return;
+      }
+      _watchPendingMs += elapsed.inMilliseconds.clamp(0, 3000);
+      if (_watchPendingMs < 1000) return;
+      final seconds = _watchPendingMs ~/ 1000;
+      _watchPendingMs -= seconds * 1000;
+      final isSeries = widget.episodes.length > 1;
+      final episodeKey = isSeries && widget.episodeIndex != null
+          ? '${widget.episodeIndex}'
+          : null;
+      unawaited(
+        WatchActivityStore.instance.record(
+          seconds: seconds,
+          title: widget.title,
+          isSeries: isSeries,
+          episodeKey: episodeKey,
+        ),
+      );
+    });
   }
 
   @override
@@ -2137,6 +2183,8 @@ class _PlayerPageState extends State<PlayerPage> {
 
   @override
   void dispose() {
+    _watchTimer?.cancel();
+    _watchTimer = null;
     _fallbackTimer?.cancel();
     _fallbackTimer = null;
     final notice = widget.preloadNotice;
