@@ -253,4 +253,19 @@ void main() {
     expect(find.text('还没有缓存的剧集'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('缓存页并发选择：同时下载 1/2/3 项可切换并写回下载管理器', (tester) async {
+    await pumpPage(tester);
+    expect(find.text('同时下载'), findsOneWidget);
+    expect(find.byKey(const ValueKey('arcane-cache-concurrency-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('arcane-cache-concurrency-2')), findsOneWidget);
+    expect(find.byKey(const ValueKey('arcane-cache-concurrency-3')), findsOneWidget);
+    expect(find.byKey(const ValueKey('arcane-cache-clear-completed')), findsOneWidget);
+    expect(manager.concurrency, 1);
+    await tester.tap(find.byKey(const ValueKey('arcane-cache-concurrency-2')));
+    await tester.pumpAndSettle();
+    expect(manager.concurrency, 2);
+    await tester.runAsync(() async => manager.flush());
+    expect(tester.takeException(), isNull);
+  });
 }

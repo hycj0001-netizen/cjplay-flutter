@@ -138,7 +138,8 @@ class DownloadManager extends ChangeNotifier {
   bool _onlyWifi = false;
   bool _loaded = false;
   Future<void>? _loading;
-  bool _running = false;
+  final Set<String> _activeIds = <String>{};
+  int _concurrency = 1;
   bool _removed = false;
   int _counter = 0;
   int _lastNotifyMs = 0;
@@ -147,6 +148,7 @@ class DownloadManager extends ChangeNotifier {
 
   List<DownloadTask> get tasks => List.unmodifiable(_tasks);
   bool get onlyWifi => _onlyWifi;
+  int get concurrency => _concurrency;
   bool get loaded => _loaded;
 
   Directory get directory =>
@@ -173,6 +175,10 @@ class DownloadManager extends ChangeNotifier {
         final decoded = jsonDecode(raw);
         if (decoded is Map) {
           _onlyWifi = decoded['wifiOnly'] == true;
+          final rawConcurrency = decoded['concurrency'];
+          if (rawConcurrency is num) {
+            _concurrency = rawConcurrency.toInt().clamp(1, 3);
+          }
           final rawTasks = decoded['tasks'];
           if (rawTasks is List) {
             for (final item in rawTasks) {
@@ -200,6 +206,29 @@ class DownloadManager extends ChangeNotifier {
     _onlyWifi = value;
     notifyListeners();
     unawaited(flush());
+  }
+
+  /// 同时下载的任务数（1～3，默认 1 保持串行）；修改后立即调度排队任务并落盘。
+  Future<void> setConcurrency(int value) async {
+    await ensureLoaded();
+    final next = value.clamp(1, 3);
+    if (_concurrency == next) return;
+    _concurrency = next;
+    notifyListeners();
+    _kick();
+    unawaited(flush());
+  }
+
+  /// 清理所有已完成任务及其本地文件；未完成/失败/暂停的任务保留。
+  Future<void> clearCompleted() async {
+    await ensureLoaded();
+    final ids = [
+      for (final task in _tasks)
+        if (task.status == DownloadStatus.completed) task.id,
+    ];
+    for (final id in ids) {
+      await remove(id);
+    }
   }
 
   Future<DownloadTask> enqueue({
@@ -296,20 +325,26 @@ class DownloadManager extends ChangeNotifier {
   }
 
   void _kick() {
-    if (_running || _removed) return;
-    DownloadTask? next;
-    for (final task in _tasks) {
-      if (task.status == DownloadStatus.queued) {
-        next = task;
-        break;
+    if (_removed) return;
+    while (_activeIds.length < _concurrency) {
+      DownloadTask? next;
+      for (final task in _tasks) {
+        if (task.status == DownloadStatus.queued &&
+            !_activeIds.contains(task.id)) {
+          next = task;
+          break;
+        }
       }
+      if (next == null) return;
+      final task = next;
+      _activeIds.add(task.id);
+      unawaited(
+        _run(task).whenComplete(() {
+          _activeIds.remove(task.id);
+          _kick();
+        }),
+      );
     }
-    if (next == null) return;
-    _running = true;
-    unawaited(_run(next).whenComplete(() {
-      _running = false;
-      _kick();
-    }));
   }
 
   Future<void> _run(DownloadTask task) async {
@@ -614,8 +649,9 @@ class DownloadManager extends ChangeNotifier {
       await prefs.setString(
         _prefsKey,
         jsonEncode({
-          'v': 1,
+          'v': 2,
           'wifiOnly': _onlyWifi,
+          'concurrency': _concurrency,
           'tasks': [for (final task in _tasks) task.toJson()],
         }),
       );
@@ -646,7 +682,8 @@ class DownloadManager extends ChangeNotifier {
     _clients.clear();
     _tasks.clear();
     _removed = false;
-    _running = false;
+    _activeIds.clear();
+    _concurrency = 1;
     _loaded = true;
     _loading = null;
     _prefs = null;
@@ -672,7 +709,7 @@ class DownloadManager extends ChangeNotifier {
     }
     _clients.clear();
     _tasks.clear();
-    _running = false;
+    _activeIds.clear();
     _removed = false;
     _loaded = false;
     _loading = null;

@@ -134,7 +134,77 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    '同时下载',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: quiet,
+                    ),
+                  ),
+                  for (final n in const [1, 2, 3])
+                    InkWell(
+                      key: ValueKey('arcane-cache-concurrency-$n'),
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => unawaited(_manager.setConcurrency(n)),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _manager.concurrency == n
+                              ? (dark
+                                    ? const Color(0x33FFFFFF)
+                                    : const Color(0xFFE4EAF3))
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: _manager.concurrency == n
+                                ? (dark
+                                      ? const Color(0x66FFFFFF)
+                                      : const Color(0xFF3E5F8C))
+                                : (dark
+                                      ? const Color(0x22FFFFFF)
+                                      : const Color(0xFFDCE4EF)),
+                          ),
+                        ),
+                        child: Text(
+                          '$n 项',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: _manager.concurrency == n
+                                ? FontWeight.w700
+                                : FontWeight.w400,
+                            color: ink,
+                          ),
+                        ),
+                      ),
+                    ),
+                  TextButton.icon(
+                    key: const ValueKey('arcane-cache-clear-completed'),
+                    onPressed: tasks.any(
+                      (task) => task.status == DownloadStatus.completed,
+                    )
+                        ? () => unawaited(_manager.clearCompleted())
+                        : null,
+                    icon: const Icon(Icons.delete_sweep_outlined, size: 17),
+                    label: const Text('清理已完成'),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      minimumSize: const Size(0, 32),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
               if (tasks.isEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 96),

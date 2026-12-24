@@ -432,4 +432,78 @@ void main() {
     expect(task.error, contains('404'));
     expect(await File(task.filePath).exists(), isFalse);
   });
+
+  test('并发设置：最多同时下载指定数量并持久化，重载后保持', () async {
+    var active = 0;
+    var maxActive = 0;
+    final payload = _pattern(4096, 7);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      active++;
+      if (active > maxActive) maxActive = active;
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      req.response.headers.contentLength = payload.length;
+      req.response.add(payload);
+      await req.response.close();
+      active--;
+    });
+    addTearDown(() => server.close(force: true));
+    await manager.setConcurrency(2);
+    expect(manager.concurrency, 2);
+    final tasks = <DownloadTask>[];
+    for (var i = 0; i < 4; i++) {
+      tasks.add(
+        await manager.enqueue(
+          title: '并发$i',
+          episode: '正片',
+          url: 'http://127.0.0.1:${server.port}/v$i.mp4',
+        ),
+      );
+    }
+    await _waitUntil(
+      () => tasks.every((task) => task.status == DownloadStatus.completed),
+      timeout: const Duration(seconds: 10),
+      reason: '并发任务没有全部完成',
+    );
+    expect(maxActive, 2);
+    await manager.flush();
+    await manager.reloadForTests();
+    expect(manager.concurrency, 2);
+    expect(manager.tasks.length, 4);
+  });
+
+  test('清理已完成只删除已完成任务与文件，失败任务保留', () async {
+    final payload = _pattern(1024, 8);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      if (req.uri.path == '/ok.mp4') {
+        req.response.headers.contentLength = payload.length;
+        req.response.add(payload);
+        await req.response.close();
+        return;
+      }
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+    final ok = await manager.enqueue(
+      title: '可以清理',
+      episode: '正片',
+      url: 'http://127.0.0.1:${server.port}/ok.mp4',
+    );
+    final bad = await manager.enqueue(
+      title: '保留失败',
+      episode: '正片',
+      url: 'http://127.0.0.1:${server.port}/bad.mp4',
+    );
+    await _waitUntil(() => ok.status == DownloadStatus.completed);
+    await _waitUntil(() => bad.status == DownloadStatus.failed);
+    final file = File(ok.filePath);
+    expect(await file.exists(), isTrue);
+    await manager.clearCompleted();
+    expect(manager.taskById(ok.id), isNull);
+    expect(await file.exists(), isFalse);
+    expect(manager.taskById(bad.id), isNotNull);
+    expect(bad.status, DownloadStatus.failed);
+  });
 }
