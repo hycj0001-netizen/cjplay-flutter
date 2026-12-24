@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:lai_cui_ba/main.dart';
+import 'package:lai_cui_ba/services/download_manager.dart';
 import 'package:lai_cui_ba/services/store.dart';
 import 'package:lai_cui_ba/services/watch_activity_store.dart';
 
@@ -10,11 +11,13 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await WatchActivityStore.instance.resetForTests();
+    await DownloadManager.instance.resetForTests();
   });
 
   tearDown(() async {
     await WatchActivityStore.instance.flush();
     await WatchActivityStore.instance.resetForTests();
+    await DownloadManager.instance.resetForTests();
   });
 
   Future<AppStore> pumpPhone(WidgetTester tester, {Size? size}) async {
@@ -81,6 +84,24 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('arcane-mine-chip-我的收藏')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('arcane-mine-panel-back')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('我的页缓存入口打开缓存页空态，底栏可返回我的页', (tester) async {
+    await pumpPhone(tester);
+    final chip = find.byKey(const ValueKey('arcane-mine-chip-缓存'));
+    expect(chip, findsOneWidget);
+    await tester.ensureVisible(chip);
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('arcane-cache-list')), findsOneWidget);
+    expect(find.text('还没有缓存的剧集'), findsOneWidget);
+    expect(find.text('仅 WiFi 下载'), findsOneWidget);
+    // 壳层缓存页由页头显示“缓存”，不重复页内大标题。
+    expect(find.byKey(const ValueKey('arcane-cache-title')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('shell-nav-item-mine')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('arcane-mine-list')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

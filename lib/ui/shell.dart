@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -14,6 +15,7 @@ import '../core/store_scope.dart';
 import '../core/theme.dart';
 import '../models/models.dart';
 import '../services/awake.dart';
+import '../services/download_manager.dart';
 import '../services/player/boss_key.dart';
 import '../services/player/keyboard_shortcuts.dart' as shortcuts;
 import '../services/player/line_auto_switch.dart';
@@ -27,6 +29,7 @@ import '../services/widgets/widget_center.dart';
 import 'custom/custom_home.dart';
 import 'pages/common_pages.dart';
 import 'pages/arcane_mine_page.dart';
+import 'pages/arcane_cache_page.dart';
 import 'pages/detail_page.dart';
 import 'pages/grid_page.dart';
 import 'pages/home_page.dart';
@@ -254,6 +257,7 @@ class _ShellState extends State<Shell> {
     LcbPage.favorites: '收藏',
     LcbPage.history: '历史',
     LcbPage.mine: '我的',
+    LcbPage.cache: '缓存',
     LcbPage.settings: '设置',
   };
 
@@ -960,6 +964,40 @@ class _ShellState extends State<Shell> {
     });
   }
 
+  /// 播放已经缓存到本地的一集：直接让播放页打开本地文件（不经过网络解析、
+  /// 不写远端历史）。观看时长仍由播放页的真实计时器计入观看活动。
+  void _playCachedTask(DownloadTask task) {
+    final file = File(task.filePath);
+    if (task.status != DownloadStatus.completed || !file.existsSync()) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('缓存文件不存在，可能已被清理')),
+      );
+      return;
+    }
+    final item = MediaItem(
+      id: 'download:${task.id}',
+      title: task.title,
+      subtitle: task.episode,
+      sourceName: '本地缓存',
+    );
+    setState(() {
+      _player = _PlayerSession(
+        item: item,
+        title: task.title,
+        url: file.path,
+        preloadFile: file.path,
+        headers: const {},
+        subtitle: task.episode,
+        episodes: const [],
+        lineIndex: 0,
+        lines: const [],
+        trackKey: 'download:${task.id}',
+        subtitleKey: 'download:${task.id}',
+        live: false,
+      );
+    });
+  }
+
   /// mpv 报出这一集的真实时长后，安排「临近结尾」再检测并缓存下一集。
   ///
   /// 1.1.9「（剩余）N 分钟时，检测并缓存下一集」：不是一开局就下载。用
@@ -1141,6 +1179,9 @@ class _ShellState extends State<Shell> {
     required Duration duration,
   }) {
     if (duration <= Duration.zero) return;
+    // 本地缓存条目不进入远端观看历史：它们的伪条目没有可再次解析的源，
+    // 写进去只会留下点开就失败的记录；观看活动仍由播放页计时器单独统计。
+    if (session.item.id.startsWith('download:')) return;
 
     // The session's own record, not the open detail page: playing from the
     // home screen has no detail page, and that path used to record nothing.
@@ -1262,6 +1303,11 @@ class _ShellState extends State<Shell> {
           return const ArcaneMinePage();
         }
         return const MinePage();
+      case LcbPage.cache:
+        return ArcaneCachePage(
+          showTitle: false,
+          onPlayTask: _playCachedTask,
+        );
       case LcbPage.settings:
         return SettingsPage(
           key: ValueKey('settings-$_settingsPageId'),
@@ -2198,6 +2244,15 @@ class _HeaderContent extends StatelessWidget {
           onDeleteSelectedHistory: () =>
               _confirmDeleteSelectedHistory(context),
           compact: compact,
+        );
+      case LcbPage.cache:
+        return LText(
+          header.title,
+          style: TextStyle(
+            fontSize: LcbType.heading,
+            fontWeight: FontWeight.w600,
+            color: LcbColors.text,
+          ),
         );
       case LcbPage.mine:
         if (compact) {

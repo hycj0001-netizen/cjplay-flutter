@@ -281,6 +281,8 @@ class _DetailPageState extends State<DetailPage> {
                   context,
                   episodes,
                   line: selected,
+                  title: item.title,
+                  headers: store.playbackHeaders,
                   // 脚本源的 detail url 只是 playerContent 的 id；交给下载工具
                   // 之前必须问源站换回真实地址，不能把 id 当链接复制。
                   resolveUrl: store.resolvesPlayUrl

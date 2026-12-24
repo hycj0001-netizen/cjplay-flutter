@@ -418,7 +418,7 @@ class HomeSection {
   );
 }
 
-enum LcbPage { home, resources, favorites, history, mine, settings }
+enum LcbPage { home, resources, favorites, history, mine, cache, settings }
 
 // ---------------------------------------------------------------------------
 // Persistence models (aligned with the original's shared_preferences keys)

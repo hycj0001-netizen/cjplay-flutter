@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../core/theme.dart';
 import '../../models/models.dart';
 import '../../services/follow_client.dart';
+import '../../services/download_manager.dart';
 import '../../services/store.dart';
 import '../../services/tmdb.dart';
 import 'follow_calendar_dialog.dart' show showShortDramaFollowDialog;
@@ -104,6 +105,15 @@ Future<void> showDownloadDialog(
   List<String> episodes, {
   PlayLine? line,
   Future<String> Function(int index)? resolveUrl,
+  String title = '',
+  Map<String, String> headers = const {},
+  Future<void> Function(
+    String title,
+    String episode,
+    String url,
+    Map<String, String> headers,
+  )?
+  onEnqueue,
 }) =>
     showRemoteDialog<void>(
       context: context,
@@ -111,6 +121,9 @@ Future<void> showDownloadDialog(
         episodes: episodes,
         line: line,
         resolveUrl: resolveUrl,
+        title: title,
+        headers: headers,
+        onEnqueue: onEnqueue,
       ),
     );
 
@@ -119,11 +132,23 @@ class _DownloadDialog extends StatefulWidget {
     required this.episodes,
     required this.line,
     required this.resolveUrl,
+    required this.title,
+    required this.headers,
+    required this.onEnqueue,
   });
 
   final List<String> episodes;
   final PlayLine? line;
   final Future<String> Function(int index)? resolveUrl;
+  final String title;
+  final Map<String, String> headers;
+  final Future<void> Function(
+    String title,
+    String episode,
+    String url,
+    Map<String, String> headers,
+  )?
+  onEnqueue;
 
   @override
   State<_DownloadDialog> createState() => _DownloadDialogState();
@@ -131,6 +156,97 @@ class _DownloadDialog extends StatefulWidget {
 
 class _DownloadDialogState extends State<_DownloadDialog> {
   bool _copying = false;
+  bool _queueing = false;
+  final Set<int> _queueingOne = <int>{};
+
+  void _notify(ScaffoldMessengerState? messenger, String message) {
+    // 连续点单集/全部时立刻显示最新一条，不让旧提示把新结果排队挡住。
+    messenger?.clearSnackBars();
+    messenger?.showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _enqueueOne(int index, String url) async {
+    final episode = index >= 0 && index < widget.episodes.length
+        ? widget.episodes[index]
+        : '第${index + 1}集';
+    if (widget.onEnqueue != null) {
+      await widget.onEnqueue!(widget.title, episode, url, widget.headers);
+      return;
+    }
+    await DownloadManager.instance.enqueue(
+      title: widget.title.isEmpty ? '未命名影视' : widget.title,
+      episode: episode,
+      url: url,
+      headers: widget.headers,
+    );
+  }
+
+  Future<void> _queueOne(int index) async {
+    if (_queueing || _queueingOne.contains(index)) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    setState(() => _queueingOne.add(index));
+    try {
+      final url = await resolveDownloadUrl(
+        line: widget.line,
+        index: index,
+        resolveUrl: widget.resolveUrl,
+      );
+      if (url.isEmpty) {
+        _notify(messenger, '没有返回播放地址，请换一条线路');
+        return;
+      }
+      await _enqueueOne(index, url);
+      final name = index >= 0 && index < widget.episodes.length
+          ? widget.episodes[index]
+          : '第${index + 1}集';
+      _notify(messenger, '已加入缓存：$name');
+    } on Object catch (error) {
+      _notify(messenger, '加入缓存失败：$error');
+    } finally {
+      if (mounted) setState(() => _queueingOne.remove(index));
+    }
+  }
+
+  Future<void> _queueAll() async {
+    if (_queueing || _copying) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    setState(() => _queueing = true);
+    try {
+      final result = await resolveAllDownloadUrls(
+        count: widget.episodes.length,
+        line: widget.line,
+        resolveUrl: widget.resolveUrl,
+      );
+      if (result.entries.isEmpty) {
+        _notify(messenger, '没有返回播放地址，请换一条线路');
+        return;
+      }
+      var added = 0;
+      for (final entry in result.entries) {
+        try {
+          await _enqueueOne(entry.index, entry.url);
+          added++;
+        } on Object {
+          // 单集入队失败不挡住其余集，最后按真实成功数提示。
+        }
+      }
+      final failed = result.failed + (result.entries.length - added);
+      if (added == 0) {
+        _notify(messenger, '加入缓存失败，请检查选中的线路');
+        return;
+      }
+      _notify(
+        messenger,
+        failed == 0
+            ? '已加入缓存队列 $added 集'
+            : '已加入缓存队列 $added 集，$failed 集解析失败',
+      );
+    } on Object catch (error) {
+      _notify(messenger, '加入缓存失败：$error');
+    } finally {
+      if (mounted) setState(() => _queueing = false);
+    }
+  }
 
   Future<void> _copyOne(int index) async {
     // 在 await 之前取 messenger：异步解析期间弹框可能被关掉。
@@ -293,17 +409,54 @@ class _DownloadDialogState extends State<_DownloadDialog> {
                         color: LcbColors.text,
                       ),
                     ),
-                    trailing: IconButton(
-                      tooltip: '复制本集',
-                      icon: Icon(
-                        Icons.copy_all,
-                        size: 18,
-                        color: LcbColors.primaryDim,
-                      ),
-                      onPressed: () => _copyOne(i),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: '复制本集',
+                          icon: Icon(
+                            Icons.copy_all,
+                            size: 18,
+                            color: LcbColors.primaryDim,
+                          ),
+                          onPressed: () => _copyOne(i),
+                        ),
+                        IconButton(
+                          key: ValueKey('download_episode_$i'),
+                          tooltip: '缓存本集',
+                          icon: Icon(
+                            _queueingOne.contains(i)
+                                ? Icons.hourglass_top
+                                : Icons.download_rounded,
+                            size: 18,
+                            color: LcbColors.primaryDim,
+                          ),
+                          onPressed: _queueing || _queueingOne.contains(i)
+                              ? null
+                              : () => _queueOne(i),
+                        ),
+                      ],
                     ),
                   ),
                 ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            key: const ValueKey('download_add_cache_all'),
+            onPressed: _queueing || _copying ? null : _queueAll,
+            icon: Icon(
+              _queueing ? Icons.hourglass_top : Icons.download_for_offline_outlined,
+              size: 18,
+            ),
+            label: Text(_queueing ? '正在加入缓存…' : '全部加入缓存'),
+            style: FilledButton.styleFrom(
+              backgroundColor: LcbColors.primary,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(0, 46),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(LcbRadius.sm),
               ),
             ),
           ),

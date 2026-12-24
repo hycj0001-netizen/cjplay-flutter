@@ -1,0 +1,435 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pointycastle/export.dart' as pc;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:lai_cui_ba/services/download_manager.dart';
+
+Future<void> _waitUntil(
+  bool Function() condition, {
+  Duration timeout = const Duration(seconds: 8),
+  String reason = '等待下载状态超时',
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (!condition()) {
+    if (DateTime.now().isAfter(deadline)) {
+      throw TimeoutException(reason);
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 15));
+  }
+}
+
+Uint8List _pattern(int length, int seed) =>
+    Uint8List.fromList(List<int>.generate(length, (i) => (i * 31 + seed) & 0xff));
+
+Uint8List _sequenceIv(int sequence) {
+  final out = Uint8List(16);
+  out[15] = sequence & 0xff;
+  return out;
+}
+
+Uint8List _encrypt(Uint8List plain, Uint8List key, Uint8List iv) {
+  final pad = 16 - (plain.length % 16);
+  final padded = Uint8List(plain.length + pad)
+    ..setRange(0, plain.length, plain)
+    ..fillRange(plain.length, plain.length + pad, pad);
+  final cipher = pc.CBCBlockCipher(pc.AESEngine())
+    ..init(true, pc.ParametersWithIV(pc.KeyParameter(key), iv));
+  final out = Uint8List(padded.length);
+  for (var offset = 0; offset < padded.length; offset += 16) {
+    cipher.processBlock(padded, offset, out, offset);
+  }
+  return out;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  HttpOverrides.global = null;
+  final manager = DownloadManager.instance;
+  late Directory tempDir;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    tempDir = await Directory.systemTemp.createTemp('cjplay_dl_test_');
+    await manager.resetForTests(directory: tempDir);
+  });
+
+  tearDown(() async {
+    await manager.resetForTests(directory: null);
+    try {
+      if (await tempDir.exists()) await tempDir.delete(recursive: true);
+    } on Object {
+      // 清理临时目录失败不影响断言结果。
+    }
+  });
+
+  test('直链下载：字节一致、进度到 1、删除后清理文件', () async {
+    final payload = _pattern(96 * 1024, 3);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      expect(req.uri.path, '/video.mp4');
+      req.response.headers.contentLength = payload.length;
+      req.response.add(payload);
+      await req.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+    final task = await manager.enqueue(
+      title: '测试电影',
+      episode: '正片',
+      url: 'http://127.0.0.1:${server.port}/video.mp4',
+    );
+    expect(task.isHls, isFalse);
+    await _waitUntil(
+      () => task.status == DownloadStatus.completed,
+      reason: '直链下载没有完成：${task.status} ${task.error}',
+    );
+    final file = File(task.filePath);
+    expect(await file.exists(), isTrue);
+    expect(await file.readAsBytes(), payload);
+    expect(task.progress, 1.0);
+    expect(task.totalBytes, payload.length);
+    expect(task.filePath.endsWith('.mp4'), isTrue);
+    await manager.remove(task.id);
+    expect(manager.taskById(task.id), isNull);
+    expect(await file.exists(), isFalse);
+  });
+
+  test('直链请求带自定义头；服务端返回 404 时任务失败并给出中文原因', () async {
+    final payload = _pattern(2048, 9);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      if (req.uri.path == '/ok.mp4') {
+        if (req.headers.value('x-test') != 'ok') {
+          req.response.statusCode = HttpStatus.forbidden;
+          await req.response.close();
+          return;
+        }
+        req.response.headers.contentLength = payload.length;
+        req.response.add(payload);
+        await req.response.close();
+        return;
+      }
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+    final ok = await manager.enqueue(
+      title: '带头电影',
+      episode: '正片',
+      url: 'http://127.0.0.1:${server.port}/ok.mp4',
+      headers: const {'X-Test': 'ok'},
+    );
+    await _waitUntil(() => ok.status == DownloadStatus.completed);
+    expect(await File(ok.filePath).readAsBytes(), payload);
+
+    final missing = await manager.enqueue(
+      title: '缺失电影',
+      episode: '正片',
+      url: 'http://127.0.0.1:${server.port}/missing.mp4',
+    );
+    await _waitUntil(() => missing.status == DownloadStatus.failed);
+    expect(missing.error, contains('404'));
+    expect(missing.error, startsWith('下载失败'));
+  });
+
+  test('HLS 媒体列表：按顺序下载分片并合并为 .ts', () async {
+    final parts = [_pattern(1200, 1), _pattern(2300, 2), _pattern(700, 3)];
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      if (req.uri.path == '/hls/index.m3u8') {
+        req.response.headers.set(
+          HttpHeaders.contentTypeHeader,
+          'application/vnd.apple.mpegurl',
+        );
+        req.response.write(
+          '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n'
+          '#EXT-X-MEDIA-SEQUENCE:0\n'
+          '#EXTINF:10.0,\nseg0.ts\n#EXTINF:10.0,\nseg1.ts\n'
+          '#EXTINF:10.0,\nseg2.ts\n#EXT-X-ENDLIST\n',
+        );
+        await req.response.close();
+        return;
+      }
+      for (var i = 0; i < parts.length; i++) {
+        if (req.uri.path == '/hls/seg$i.ts') {
+          req.response.add(parts[i]);
+          await req.response.close();
+          return;
+        }
+      }
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+    final task = await manager.enqueue(
+      title: '测试剧',
+      episode: '第1集',
+      url: 'http://127.0.0.1:${server.port}/hls/index.m3u8',
+    );
+    expect(task.isHls, isTrue);
+    await _waitUntil(
+      () => task.status == DownloadStatus.completed,
+      reason: 'HLS 下载没有完成：${task.status} ${task.error}',
+    );
+    final merged = await File(task.filePath).readAsBytes();
+    expect(merged, [...parts[0], ...parts[1], ...parts[2]]);
+    expect(task.filePath.endsWith('.ts'), isTrue);
+    expect(task.segmentsTotal, 3);
+    expect(task.segmentsDone, 3);
+    expect(task.progress, 1.0);
+    expect(task.episode, '第1集');
+  });
+
+  test('HLS 主播放列表：选择最高码率的变体', () async {
+    final low = _pattern(800, 5);
+    final high = _pattern(1600, 6);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      final path = req.uri.path;
+      if (path == '/master.m3u8') {
+        req.response.write(
+          '#EXTM3U\n'
+          '#EXT-X-STREAM-INF:BANDWIDTH=120000,RESOLUTION=640x360\nlow/index.m3u8\n'
+          '#EXT-X-STREAM-INF:BANDWIDTH=2400000,RESOLUTION=1920x1080\nhigh/index.m3u8\n',
+        );
+        await req.response.close();
+        return;
+      }
+      if (path == '/low/index.m3u8' || path == '/high/index.m3u8') {
+        final lowVariant = path.startsWith('/low');
+        req.response.write(
+          '#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\n'
+          '${lowVariant ? 'seg-low.ts' : 'seg-high.ts'}\n#EXT-X-ENDLIST\n',
+        );
+        await req.response.close();
+        return;
+      }
+      if (path == '/low/seg-low.ts') {
+        req.response.add(low);
+        await req.response.close();
+        return;
+      }
+      if (path == '/high/seg-high.ts') {
+        req.response.add(high);
+        await req.response.close();
+        return;
+      }
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+    final task = await manager.enqueue(
+      title: '主列表测试',
+      episode: '正片',
+      url: 'http://127.0.0.1:${server.port}/master.m3u8',
+    );
+    await _waitUntil(
+      () => task.status == DownloadStatus.completed,
+      reason: '主列表下载没有完成：${task.status} ${task.error}',
+    );
+    expect(await File(task.filePath).readAsBytes(), high);
+  });
+
+  test('加密 HLS：AES-128 无显式 IV 时逐分片按媒体序号生成 IV 并去填充', () async {
+    final key = Uint8List.fromList(List<int>.generate(16, (i) => i + 1));
+    final clearParts = [_pattern(310, 11), _pattern(517, 12)];
+    final encParts = [
+      _encrypt(clearParts[0], key, _sequenceIv(0)),
+      _encrypt(clearParts[1], key, _sequenceIv(1)),
+    ];
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      final path = req.uri.path;
+      if (path == '/enc/index.m3u8') {
+        req.response.write(
+          '#EXTM3U\n#EXT-X-TARGETDURATION:8\n#EXT-X-MEDIA-SEQUENCE:0\n'
+          '#EXT-X-KEY:METHOD=AES-128,URI="key.bin"\n'
+          '#EXTINF:8.0,\nseg0.ts\n#EXTINF:8.0,\nseg1.ts\n#EXT-X-ENDLIST\n',
+        );
+        await req.response.close();
+        return;
+      }
+      if (path == '/enc/key.bin') {
+        req.response.add(key);
+        await req.response.close();
+        return;
+      }
+      for (var i = 0; i < encParts.length; i++) {
+        if (path == '/enc/seg$i.ts') {
+          req.response.add(encParts[i]);
+          await req.response.close();
+          return;
+        }
+      }
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+    final task = await manager.enqueue(
+      title: '加密剧',
+      episode: '第1集',
+      url: 'http://127.0.0.1:${server.port}/enc/index.m3u8',
+    );
+    await _waitUntil(
+      () => task.status == DownloadStatus.completed,
+      reason: '加密 HLS 下载没有完成：${task.status} ${task.error}',
+    );
+    final merged = await File(task.filePath).readAsBytes();
+    expect(merged, [...clearParts[0], ...clearParts[1]]);
+  });
+
+  test('HLS 暂停后继续：从已完成的分片接着下，最终文件完整', () async {
+    final parts = List.generate(8, (i) => _pattern(1024 + i * 7, 20 + i));
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      final path = req.uri.path;
+      if (path == '/slow/index.m3u8') {
+        final b = StringBuffer(
+          '#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n',
+        );
+        for (var i = 0; i < parts.length; i++) {
+          b.write('#EXTINF:4.0,\nseg$i.ts\n');
+        }
+        b.write('#EXT-X-ENDLIST\n');
+        req.response.write(b.toString());
+        await req.response.close();
+        return;
+      }
+      for (var i = 0; i < parts.length; i++) {
+        if (path == '/slow/seg$i.ts') {
+          await Future<void>.delayed(const Duration(milliseconds: 60));
+          req.response.add(parts[i]);
+          await req.response.close();
+          return;
+        }
+      }
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+    final task = await manager.enqueue(
+      title: '暂停测试剧',
+      episode: '第2集',
+      url: 'http://127.0.0.1:${server.port}/slow/index.m3u8',
+    );
+    await _waitUntil(() => task.segmentsDone >= 1);
+    await manager.pause(task.id);
+    await _waitUntil(
+      () => task.status == DownloadStatus.paused,
+      timeout: const Duration(seconds: 3),
+    );
+    expect(task.segmentsDone, lessThan(parts.length));
+    final doneAtPause = task.segmentsDone;
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    // 暂停后不再推进分片，且续传保留已下部分。
+    expect(task.segmentsDone, doneAtPause);
+    expect(await File('${task.filePath}.part').exists(), isTrue);
+    await manager.resume(task.id);
+    await _waitUntil(
+      () => task.status == DownloadStatus.completed,
+      reason: '暂停后继续没有完成：${task.status} ${task.error}',
+    );
+    final merged = await File(task.filePath).readAsBytes();
+    final expected = <int>[];
+    for (final part in parts) {
+      expected.addAll(part);
+    }
+    expect(merged, expected);
+  });
+
+  test('直链断点续传：已有半截分片时用 Range 只取剩余字节', () async {
+    final full = _pattern(5120, 31);
+    final half = full.length ~/ 2;
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      expect(req.uri.path, '/range.mp4');
+      final range = req.headers.value(HttpHeaders.rangeHeader);
+      if (range == 'bytes=$half-') {
+        req.response.statusCode = HttpStatus.partialContent;
+        req.response.headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes $half-${full.length - 1}/${full.length}',
+        );
+        req.response.headers.contentLength = full.length - half;
+        req.response.add(full.sublist(half));
+        await req.response.close();
+        return;
+      }
+      req.response.headers.contentLength = full.length;
+      req.response.add(full);
+      await req.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+    final task = await manager.enqueue(
+      title: '续传电影',
+      episode: '正片',
+      url: 'http://127.0.0.1:${server.port}/range.mp4',
+    );
+    await manager.pause(task.id);
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    await File('${task.filePath}.part').writeAsBytes(full.sublist(0, half));
+    task.receivedBytes = half;
+    await manager.resume(task.id);
+    await _waitUntil(
+      () => task.status == DownloadStatus.completed,
+      reason: '断点续传没有完成：${task.status} ${task.error}',
+    );
+    expect(await File(task.filePath).readAsBytes(), full);
+  });
+
+  test('仅 WiFi 开关与任务元数据落盘，重启可恢复任务列表', () async {
+    final payload = _pattern(1500, 2);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      req.response.add(payload);
+      await req.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+    await manager.setOnlyWifi(true);
+    final task = await manager.enqueue(
+      title: '落盘电影',
+      episode: '正片',
+      url: 'http://127.0.0.1:${server.port}/a.mp4',
+    );
+    await _waitUntil(() => task.status == DownloadStatus.completed);
+    await manager.flush();
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString('flutter.arcaneDownloads');
+    expect(raw, isNotNull);
+    expect(raw!, contains('落盘电影'));
+    expect(raw, contains('"wifiOnly":true'));
+    await manager.reloadForTests();
+    expect(manager.onlyWifi, isTrue);
+    expect(manager.tasks.length, 1);
+    expect(manager.tasks.first.title, '落盘电影');
+    expect(manager.tasks.first.status, DownloadStatus.completed);
+    expect(manager.tasks.first.filePath, task.filePath);
+  });
+
+  test('HLS 分片地址相对播放列表解析；404 分片标失败', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      if (req.uri.path == '/bad/index.m3u8') {
+        req.response.write(
+          '#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.0,\nmissing.ts\n#EXT-X-ENDLIST\n',
+        );
+        await req.response.close();
+        return;
+      }
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+    final task = await manager.enqueue(
+      title: '坏源剧',
+      episode: '第1集',
+      url: 'http://127.0.0.1:${server.port}/bad/index.m3u8',
+    );
+    await _waitUntil(() => task.status == DownloadStatus.failed);
+    expect(task.error, contains('404'));
+    expect(await File(task.filePath).exists(), isFalse);
+  });
+}

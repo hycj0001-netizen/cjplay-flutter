@@ -272,6 +272,16 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
                   onTap: () => _openPanel(3, store),
                   dark: dark,
                 ),
+                _QuickChip(
+                  icon: CupertinoIcons.tray_arrow_down,
+                  label: '缓存',
+                  value: '',
+                  onTap: () {
+                    final shell = LcbNavScope.maybeOf(context);
+                    shell?.openPage(LcbPage.cache);
+                  },
+                  dark: dark,
+                ),
               ],
             ),
             const SizedBox(height: 22),
@@ -657,13 +667,18 @@ class _QuickRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        for (var i = 0; i < children.length; i++) ...[
-          if (i > 0) const SizedBox(width: 10),
-          Expanded(child: children[i]),
-        ],
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = (constraints.maxWidth - 10) / 2;
+        return Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            for (final child in children)
+              SizedBox(width: width, child: child),
+          ],
+        );
+      },
     );
   }
 }
