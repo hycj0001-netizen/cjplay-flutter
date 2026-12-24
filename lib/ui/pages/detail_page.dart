@@ -7,6 +7,7 @@ import '../../core/store_scope.dart';
 import '../widgets/comments_dialog.dart';
 import '../widgets/choice_dialog.dart' show showLcbChoiceDialog;
 import '../widgets/detail_action_dialogs.dart';
+import '../widgets/input_number_dialog.dart' show showLcbNumberInputDialog;
 import '../widgets/manual_scrape_dialog.dart' show showManualScrapeDialog;
 import '../../core/theme.dart';
 import '../../models/models.dart';
@@ -205,6 +206,26 @@ class _DetailPageState extends State<DetailPage> {
     if (changed) widget.onRetryDetail?.call();
   }
 
+  /// 安卓原版选集工具条「跳转到指定集数」：输入集号后直接翻到那一页。
+  Future<void> _jumpToEpisode() async {
+    final total = episodes.length;
+    if (total <= 0) return;
+    final picked = await showLcbNumberInputDialog(
+      context: context,
+      title: '跳到指定集数',
+      hint: '输入要跳到的集数',
+      initialValue: (widget.episodeIndex ?? 0) + 1,
+      min: 1,
+      max: total,
+      suffix: '集',
+      note: '当前共 $total 集，输入后翻到对应那一页。',
+      confirmLabel: '跳转',
+    );
+    if (picked == null || !mounted) return;
+    final index = (picked - 1).clamp(0, total - 1);
+    setState(() => _range = _rangeOf(index));
+  }
+
   /// Line chip: switches the selected play line and re-opens the grid on its
   /// first page.
   void _onSelectLine(int line) {
@@ -347,6 +368,7 @@ class _DetailPageState extends State<DetailPage> {
                       onLocate: () => setState(
                         () => _range = _rangeOf(widget.episodeIndex),
                       ),
+                      onJumpTo: _jumpToEpisode,
                       onRefresh: widget.onRetryDetail,
                       // The real site the record came from; the original shows
                       // the same chip, only there it is `「直」荐片` because its
@@ -944,6 +966,7 @@ class _EpisodeHeader extends StatelessWidget {
     required this.descending,
     required this.onDescending,
     required this.onLocate,
+    this.onJumpTo,
     this.onRefresh,
   });
 
@@ -971,6 +994,9 @@ class _EpisodeHeader extends StatelessWidget {
   final bool descending;
   final VoidCallback onDescending;
   final VoidCallback onLocate;
+
+  /// 跳转到指定集数（安卓原版选集工具条的一项）；null 时不画这一项。
+  final VoidCallback? onJumpTo;
 
   /// 强制刷新剧集（绕过详情缓存）。null 时不画刷新钮。
   final VoidCallback? onRefresh;
@@ -1040,6 +1066,13 @@ class _EpisodeHeader extends StatelessWidget {
                 icon: CupertinoIcons.scope,
                 onTap: onLocate,
               ),
+              if (onJumpTo != null)
+                _FilterChip(
+                  key: const ValueKey('detail-jump-episode'),
+                  label: '跳转集数',
+                  icon: CupertinoIcons.arrow_right_to_line,
+                  onTap: onJumpTo!,
+                ),
             ],
           ),
           if (ranges.length > 1) ...[
@@ -1123,6 +1156,13 @@ class _EpisodeHeader extends StatelessWidget {
                     icon: CupertinoIcons.scope,
                     onTap: onLocate,
                   ),
+                  if (onJumpTo != null)
+                    _FilterChip(
+                      key: const ValueKey('detail-jump-episode'),
+                      label: '跳转集数',
+                      icon: CupertinoIcons.arrow_right_to_line,
+                      onTap: onJumpTo!,
+                    ),
                   Padding(
                     padding: const EdgeInsets.only(left: 11),
                     child: Text(
@@ -1692,6 +1732,7 @@ class _RefreshButton extends StatelessWidget {
 
 class _FilterChip extends StatelessWidget {
   const _FilterChip({
+    super.key,
     required this.label,
     required this.icon,
     this.caret = false,
