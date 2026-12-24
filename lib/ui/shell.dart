@@ -48,6 +48,7 @@ import 'widgets/page_scroll.dart';
 import 'widgets/add_source_menu.dart';
 import 'widgets/source_dialogs.dart';
 import 'widgets/source_switch_dialog.dart';
+import 'widgets/arcane_home_picker.dart';
 import 'widgets/confirm_dialog.dart' show showLcbConfirmDialog;
 
 /// 首页顶部平台按钮的文字上限。0 表示整名显示；按 rune 截断，避免切坏 emoji。
@@ -2116,10 +2117,7 @@ class _HeaderContent extends StatelessWidget {
                         dense: true,
                         labelGap: 4,
                         maxWidth: compactChipMax,
-                        onTap: () => showSourceSwitchDialog(
-                          context,
-                          initialTab: SourceSwitchTab.source,
-                        ),
+                        onTap: () => showArcaneHomePicker(context),
                       ),
                     ),
                   ],
@@ -2137,10 +2135,7 @@ class _HeaderContent extends StatelessWidget {
                         ),
                         labelGap: 4,
                         maxWidth: compactChipMax,
-                        onTap: () => showSourceSwitchDialog(
-                          context,
-                          initialTab: SourceSwitchTab.platform,
-                        ),
+                        onTap: () => showArcaneHomePicker(context),
                       ),
                     ),
                   ],
