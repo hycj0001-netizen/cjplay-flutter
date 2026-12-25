@@ -154,4 +154,51 @@ void main() {
     expect(legacy.titles, isEmpty);
     expect(legacy.summarize(day, day).seconds, 30);
   });
+
+  test('题材聚合：多题材各计一份，无题材归到未分类且排最后', () {
+    final data = WatchActivityData();
+    final day = DateTime(2026, 12, 24, 20);
+    data.record(
+      now: day,
+      seconds: 3600,
+      title: '悬疑电影',
+      categories: const ['悬疑', '犯罪'],
+    );
+    data.record(
+      now: day,
+      seconds: 1800,
+      title: '纯爱剧',
+      isSeries: true,
+      episodeKey: '0',
+      categories: const ['爱情'],
+    );
+    data.record(now: day, seconds: 600, title: '没题材的片子');
+    final rows = data.categoryTotals();
+    expect(rows.first.label, '悬疑');
+    expect(rows.first.seconds, 3600);
+    final labels = rows.map((r) => r.label).toList();
+    expect(labels, containsAll(['悬疑', '犯罪', '爱情', '未分类']));
+    expect(labels.last, '未分类', reason: '未分类永远排最后');
+    final totals = {for (final r in rows) r.label: r.seconds};
+    expect(totals['犯罪'], 3600);
+    expect(totals['爱情'], 1800);
+    expect(totals['未分类'], 600);
+    // 题材写进 JSON 并能读回。
+    final restored = WatchActivityData.fromJson(data.toJson());
+    expect(restored.titles.values.any((s) => s.categories.contains('悬疑')), isTrue);
+    expect(restored.categoryTotals().first.label, '悬疑');
+  });
+
+  test('同一作品后续换了题材：合并而不是覆盖', () {
+    final data = WatchActivityData();
+    final day = DateTime(2026, 12, 24, 21);
+    data.record(now: day, seconds: 100, title: '续集电影', categories: const ['动作']);
+    data.record(now: day, seconds: 200, title: '续集电影', categories: const ['科幻']);
+    final stat = data.titles.values.first;
+    expect(stat.categories, containsAll(['动作', '科幻']));
+    expect(stat.seconds, 300);
+    final rows = {for (final r in data.categoryTotals()) r.label: r.seconds};
+    expect(rows['动作'], 300);
+    expect(rows['科幻'], 300);
+  });
 }

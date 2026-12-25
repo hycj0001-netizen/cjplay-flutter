@@ -73,12 +73,17 @@ class WatchTitleStat {
     required this.isSeries,
     this.seconds = 0,
     this.lastWatchedAt = 0,
-  });
+    Set<String>? categories,
+  }) : categories = categories ?? <String>{};
 
   final String title;
   final bool isSeries;
   int seconds;
   int lastWatchedAt;
+
+  /// 该作品的题材标签（来自源数据的 categories，例如 剧情/悬疑/犯罪）。
+  /// 没有源数据时为空集合，「我的」页据此把这类时长归到「未分类」。
+  final Set<String> categories;
 
   double get hours => seconds / 3600.0;
 
@@ -87,6 +92,7 @@ class WatchTitleStat {
     'isSeries': isSeries,
     'seconds': seconds,
     'lastWatchedAt': lastWatchedAt,
+    if (categories.isNotEmpty) 'categories': categories.toList(),
   };
 
   factory WatchTitleStat.fromJson(Map<String, dynamic> json) => WatchTitleStat(
@@ -96,6 +102,12 @@ class WatchTitleStat {
     lastWatchedAt: json['lastWatchedAt'] is num
         ? (json['lastWatchedAt'] as num).toInt()
         : 0,
+    categories: {
+      for (final raw in (json['categories'] is List
+          ? json['categories'] as List
+          : const []))
+        if (raw is String && raw.trim().isNotEmpty) raw.trim(),
+    },
   );
 }
 
@@ -131,6 +143,7 @@ class WatchActivityData {
     String title = '',
     bool isSeries = false,
     String? episodeKey,
+    Iterable<String> categories = const [],
   }) {
     final key = dayKey(now);
     final day = days.putIfAbsent(key, WatchDay.new);
@@ -155,6 +168,10 @@ class WatchActivityData {
         );
         stat.seconds += normalized;
         stat.lastWatchedAt = now.millisecondsSinceEpoch;
+        for (final raw in categories) {
+          final tag = raw.trim();
+          if (tag.isNotEmpty) stat.categories.add(tag);
+        }
       }
     }
     _prune(now);
@@ -204,6 +221,33 @@ class WatchActivityData {
         return bySeconds != 0 ? bySeconds : a.title.compareTo(b.title);
       });
     return sorted.take(limit).toList();
+  }
+
+  /// 按题材聚合累计观看时长（同一部作品有多个题材时各计一份）。
+  /// 没有题材数据的时长统一归到「未分类」，并永远排在真实题材之后。
+  List<({String label, int seconds})> categoryTotals({int limit = 5}) {
+    final map = <String, int>{};
+    for (final stat in titles.values) {
+      if (stat.seconds <= 0) continue;
+      if (stat.categories.isEmpty) {
+        map['未分类'] = (map['未分类'] ?? 0) + stat.seconds;
+        continue;
+      }
+      for (final tag in stat.categories) {
+        map[tag] = (map[tag] ?? 0) + stat.seconds;
+      }
+    }
+    final entries = [
+      for (final entry in map.entries)
+        (label: entry.key, seconds: entry.value),
+    ]..sort((a, b) {
+      final bySeconds = b.seconds.compareTo(a.seconds);
+      if (bySeconds != 0) return bySeconds;
+      if (a.label == '未分类') return 1;
+      if (b.label == '未分类') return -1;
+      return a.label.compareTo(b.label);
+    });
+    return entries.take(limit).toList();
   }
 
   Map<String, dynamic> toJson() => {
@@ -318,6 +362,7 @@ class WatchActivityStore extends ChangeNotifier {
     required String title,
     bool isSeries = false,
     String? episodeKey,
+    Iterable<String> categories = const [],
     DateTime? now,
   }) async {
     await ensureLoaded();
@@ -328,6 +373,7 @@ class WatchActivityStore extends ChangeNotifier {
       title: title,
       isSeries: isSeries,
       episodeKey: episodeKey,
+      categories: categories,
     );
     notifyListeners();
     _scheduleSave();

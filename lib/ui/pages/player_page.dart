@@ -937,6 +937,8 @@ class _PlayerPageState extends State<PlayerPage> {
           title: widget.title,
           isSeries: isSeries,
           episodeKey: episodeKey,
+          // 题材来自源数据的 categories；没有就不传，页面上会归到「未分类」。
+          categories: widget.badgeItem?.categories ?? const [],
         ),
       );
     });

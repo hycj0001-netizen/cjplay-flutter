@@ -465,6 +465,10 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
       }
     }
     final top = data.topTitles(3);
+    // 真实题材分布：源数据给了 categories 就按题材聚合，没有的归到「未分类」。
+    final categoryRows = data.categoryTotals(limit: 5);
+    final hasCategoryData =
+        categoryRows.any((row) => row.label != '未分类' && row.seconds > 0);
     final activeDays = data.days.values.where((day) => day.isActive).length;
     final ink = dark ? const Color(0xFFF1F5FB) : const Color(0xFF1F2937);
     final quiet = dark ? const Color(0xFF9AA7BA) : const Color(0xFF7C8798);
@@ -585,17 +589,50 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
             ),
           ),
           Text(
-            '按累计观看时长',
+            hasCategoryData ? '按作品题材累计观看时长' : '按累计观看时长',
             style: TextStyle(fontSize: 11, color: quiet),
           ),
           if (total > 0) ...[
             typeRow('电影', movieSeconds),
             typeRow('剧集', seriesSeconds),
+            if (hasCategoryData) ...[
+              const SizedBox(height: 8),
+              for (final row in categoryRows)
+                Padding(
+                  key: ValueKey('arcane-mine-category-${row.label}'),
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            row.label,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                              color: quiet,
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            _statDuration(row.seconds),
+                            style: TextStyle(fontSize: 11.5, color: quiet),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      ratioBar(
+                        total > 0 ? row.seconds / total : 0,
+                      ),
+                    ],
+                  ),
+                ),
+            ],
           ] else
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
-                '开始观看后按实际时长显示电影与剧集分布',
+                '开始观看后按实际时长显示电影、剧集与题材分布',
                 style: TextStyle(fontSize: 12, color: quiet),
               ),
             ),

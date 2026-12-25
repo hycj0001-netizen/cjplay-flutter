@@ -127,4 +127,63 @@ void main() {
     expect(find.byKey(const ValueKey('arcane-mine-stats')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('我的页题材分布：有题材时按题材列出真实时长', (tester) async {
+    final watch = WatchActivityStore.instance;
+    await watch.record(
+      seconds: 3600,
+      title: '悬疑电影',
+      categories: const ['悬疑', '犯罪'],
+      now: DateTime(2026, 12, 24, 20),
+    );
+    await watch.record(
+      seconds: 1800,
+      title: '爱情剧',
+      isSeries: true,
+      episodeKey: '0',
+      categories: const ['爱情'],
+      now: DateTime(2026, 12, 24, 21),
+    );
+    await watch.flush();
+    await _pumpMine(tester);
+    final stats = find.byKey(const ValueKey('arcane-mine-stats'));
+    await tester.scrollUntilVisible(
+      stats,
+      200,
+      scrollable: _mineScrollable(),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('按作品题材累计观看时长'), findsOneWidget);
+    expect(find.byKey(const ValueKey('arcane-mine-category-悬疑')), findsOneWidget);
+    expect(find.byKey(const ValueKey('arcane-mine-category-犯罪')), findsOneWidget);
+    expect(find.byKey(const ValueKey('arcane-mine-category-爱情')), findsOneWidget);
+    expect(find.text('悬疑'), findsOneWidget);
+    expect(find.text('爱情'), findsOneWidget);
+    // 1 小时与 30 分钟的时长文本各出现（题材行 + 概览）。
+    expect(find.text('1.00 小时'), findsWidgets);
+    expect(find.text('30 分钟'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('我的页题材分布：没有题材数据时不显示题材行，只给说明', (tester) async {
+    final watch = WatchActivityStore.instance;
+    await watch.record(
+      seconds: 600,
+      title: '没题材的片子',
+      now: DateTime(2026, 12, 24, 22),
+    );
+    await watch.flush();
+    await _pumpMine(tester);
+    final stats = find.byKey(const ValueKey('arcane-mine-stats'));
+    await tester.scrollUntilVisible(
+      stats,
+      200,
+      scrollable: _mineScrollable(),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('按累计观看时长'), findsOneWidget);
+    expect(find.text('按作品题材累计观看时长'), findsNothing);
+    expect(find.byKey(const ValueKey('arcane-mine-category-未分类')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }
