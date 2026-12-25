@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lai_cui_ba/main.dart';
 import 'package:lai_cui_ba/models/models.dart';
 import 'package:lai_cui_ba/services/store.dart';
+import 'package:lai_cui_ba/ui/pages/arcane_cache_page.dart';
 
 Future<void> _openStorage(WidgetTester tester) async {
   tester.view.physicalSize = const Size(1920, 1040);
@@ -77,17 +78,35 @@ void main() {
     expect(find.text('自动同步观看历史'), findsOneWidget);
   });
 
-  testWidgets('下载管理空态与页头两动作，下载设置是子页', (tester) async {
+  testWidgets('下载管理接真实队列并可直达缓存，下载设置列真实参数', (tester) async {
     await _openStorage(tester);
     await tester.tap(find.text('下载管理'));
     await tester.pumpAndSettle();
 
-    expect(find.text('还没有下载'), findsOneWidget);
-    expect(find.textContaining('逐集复制播放地址'), findsOneWidget);
+    // 本版已有真实下载引擎：下载管理不再写空态说明，而是把队列交给缓存页。
+    expect(find.text('下载队列'), findsOneWidget);
+    expect(find.text('打开缓存页'), findsOneWidget);
+    expect(find.text('任务统计'), findsOneWidget);
+    expect(find.textContaining('下载在详情页发起'), findsOneWidget);
 
     await tester.tap(find.byIcon(CupertinoIcons.slider_horizontal_3));
     await tester.pumpAndSettle();
+    // 下载设置只列真实生效的参数，不画假滑块。
+    expect(find.text('同时下载数'), findsOneWidget);
+    expect(find.text('仅 WiFi 下载'), findsOneWidget);
     expect(find.text('复制播放地址'), findsOneWidget);
+    expect(find.textContaining('线程数、限速、分片大小这类参数本版没有实现'), findsOneWidget);
+  });
+
+  testWidgets('下载管理点打开缓存页直达缓存列表', (tester) async {
+    await _openStorage(tester);
+    await tester.tap(find.text('下载管理'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings-download-open-cache')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ArcaneCachePage), findsOneWidget);
+    expect(find.byKey(const ValueKey('arcane-cache-list')), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('清空观看历史弹框用统一外壳与红按钮', (tester) async {

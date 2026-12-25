@@ -230,7 +230,7 @@ void main() {
     expect(find.byKey(subtitleSiteDialogShellKey), findsNothing);
   });
 
-  testWidgets('数据与存储 → 下载管理说明可达，逐级返回', (tester) async {
+  testWidgets('数据与存储 → 下载管理（真实队列入口）可达，逐级返回', (tester) async {
     await _pumpApp(tester);
     await tester.tap(find.text('设置').first);
     await tester.pumpAndSettle();
@@ -250,8 +250,8 @@ void main() {
     await tester.tap(find.text('下载管理'));
     await tester.pumpAndSettle();
 
-    expect(find.text('还没有下载'), findsOneWidget);
-    expect(find.textContaining('逐集复制播放地址'), findsOneWidget);
+    expect(find.text('下载队列'), findsOneWidget);
+    expect(find.text('打开缓存页'), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.arrow_back));
     await tester.pumpAndSettle();

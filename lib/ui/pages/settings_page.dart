@@ -1,4 +1,4 @@
-import 'dart:async' show Timer, unawaited;
+﻿import 'dart:async' show Timer, unawaited;
 import 'dart:io' show Directory, Platform, Process;
 
 import 'package:file_selector/file_selector.dart'
@@ -27,6 +27,7 @@ import '../../core/store_scope.dart';
 import '../../core/theme.dart';
 import '../../models/models.dart'
     show AppSettings, LcbPage, MediaItem, PlayerButtonLayout, SourceInfo;
+import '../../services/download_manager.dart' show DownloadManager, DownloadStatus;
 import '../../services/ai/subtitle_translate.dart' show AiTranslationConfig;
 import '../../services/app_icons.dart' show loadAppIconPackName, loadAppIcons;
 import '../../services/app_update.dart' show AppUpdateChecker;
@@ -36,7 +37,6 @@ import '../../services/background_images.dart';
 import '../../services/custom_fonts.dart';
 import '../../services/danmaku/danmaku_api.dart';
 import '../../services/data_locale.dart';
-import '../../services/download_manager.dart' show DownloadManager;
 import '../../services/ui_locale.dart';
 import '../../services/icon_packs.dart';
 import '../../services/image_cache_stats.dart';
@@ -2050,58 +2050,81 @@ padding: const EdgeInsets.symmetric(horizontal: 4),
   // 数据与存储
   // ---------------------------------------------------------------------------
 
-  /// 下载管理 — 1.1.9 是空态；本版不内置下载器，空态说明写真实的取地址方式。
-  List<Widget> _downloadRows() => [
-        Padding(
-padding: const EdgeInsets.only(top: 168),
-          child: Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  CupertinoIcons.arrow_down_circle,
-                  size: 42,
-                  color: LcbColors.sysGray,
-                ),
-                const SizedBox(height: 14),
-                LText(
-                  '还没有下载',
-                  style: TextStyle(
-                    fontSize: LcbType.section,
-                    fontWeight: FontWeight.w600,
-                    color: LcbColors.text,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                LText(
-                  '在影视详情页点「下载」，逐集复制播放地址，交给自己的下载工具',
-                  style: TextStyle(
-                    fontSize: LcbType.body,
-                    color: LcbColors.settingsQuiet,
-                  ),
-                ),
-              ],
-            ),
+  /// 下载管理：本版已有真实下载引擎，这里不再是空态说明，而是把队列交给
+  /// 缓存页（同一份 DownloadManager），并如实列出当前任务状态。
+  List<Widget> _downloadRows() {
+    final tasks = DownloadManager.instance.tasks;
+    final active = tasks
+        .where(
+          (task) =>
+              task.status == DownloadStatus.downloading ||
+              task.status == DownloadStatus.queued,
+        )
+        .length;
+    final done = tasks
+        .where((task) => task.status == DownloadStatus.completed)
+        .length;
+    final failed = tasks
+        .where((task) => task.status == DownloadStatus.failed)
+        .length;
+    return [
+      const _GroupLabel('下载队列'),
+      _Group(
+        rows: [
+          _Row(
+            key: const ValueKey('settings-download-open-cache'),
+            icon: CupertinoIcons.tray_arrow_down_fill,
+            color: LcbColors.sysBlue,
+            title: '打开缓存页',
+            subtitle: '查看进度、暂停继续、删除与本地播放',
+            value: tasks.isEmpty ? '暂无任务' : '${tasks.length} 个任务',
+            onTap: () => LcbNavScope.openOf(context, LcbPage.cache),
           ),
-        ),
-      ];
+          _Row(
+            icon: CupertinoIcons.arrow_down_circle,
+            color: LcbColors.sysGray,
+            title: '任务统计',
+            subtitle: '下载中 $active · 已完成 $done · 失败 $failed',
+            value: done == 0 ? null : '$done 个已完成',
+          ),
+        ],
+      ),
+      const _Note(
+        '下载在详情页发起（下载弹框里可“全部加入缓存”）；缓存页负责进度、暂停继续与删除。',
+        topGap: 12,
+      ),
+    ];
+  }
 
-  /// 下载设置 — 原版是线程数/分片/限速滑块；本版没有下载器，只保留真实的
-  /// 取地址方式说明，不画假滑块、不写假参数。
+  /// 下载设置：只列真实生效的参数，不画假滑块。
   List<Widget> _downloadSettingsRows() => [
-        const _GroupLabel('下载方式'),
+        const _GroupLabel('下载参数'),
         _Group(
           rows: [
             _Row(
-              icon: CupertinoIcons.link,
+              icon: CupertinoIcons.arrow_up_arrow_down,
               color: LcbColors.sysBlue,
+              title: '同时下载数',
+              subtitle: '1～3 项，在缓存页顶部切换',
+              value: '${DownloadManager.instance.concurrency} 项',
+            ),
+            _Row(
+              icon: CupertinoIcons.wifi,
+              color: LcbColors.sysGreen,
+              title: '仅 WiFi 下载',
+              subtitle: '切到移动数据会自动暂停，切回无线自动继续',
+              value: DownloadManager.instance.onlyWifi ? '已开启' : '已关闭',
+            ),
+            _Row(
+              icon: CupertinoIcons.link,
+              color: LcbColors.sysGray,
               title: '复制播放地址',
-              subtitle: '在详情页逐集解析真实地址，粘贴到自己的下载工具',
+              subtitle: '在详情页逐集解析真实地址，交给自己的下载工具',
             ),
           ],
         ),
         const _Note(
-          '本版不内置下载器，也没有下载队列；线程数、分片、限速等参数不适用。',
+          '线程数、限速、分片大小这类参数本版没有实现，所以这里不画假开关。',
         ),
       ];
 
