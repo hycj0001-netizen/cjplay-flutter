@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:lai_cui_ba/main.dart';
+import 'package:lai_cui_ba/models/models.dart' show FollowEntry, FollowPlatform;
 import 'package:lai_cui_ba/services/download_manager.dart';
 import 'package:lai_cui_ba/services/store.dart';
 import 'package:lai_cui_ba/services/watch_activity_store.dart';
@@ -155,6 +156,85 @@ void main() {
     final hidden = prefs.getString('flutter.arcaneMineHiddenModules') ?? '';
     expect(hidden.contains('calendar'), isTrue);
     expect(hidden.contains('updates'), isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('我的页追剧排行：没有追剧时如实写空态', (tester) async {
+    await pumpPhone(tester);
+    // 统计卡在页面下半部，ListView 懒构建：先滚到「追剧排行」再断言。
+    await tester.scrollUntilVisible(
+      find.text('追剧排行'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('arcane-mine-follow-empty')),
+      findsOneWidget,
+    );
+    expect(find.text('还没有追剧，详情页点「追剧」加入'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('我的页追剧排行：按加入时间新到旧取前三，显示平台标签', (tester) async {
+    // 三部追剧，加入时间递增；排行应按新到旧 = 丙、乙、甲。
+    SharedPreferences.setMockInitialValues({});
+    final store = await AppStore.load();
+    await store.addFollow(
+      const FollowEntry(
+        key: 'follow-trakt-1',
+        title: '甲剧',
+        platform: FollowPlatform.trakt,
+        externalId: '1',
+        addedAt: 1000,
+      ),
+    );
+    await store.addFollow(
+      const FollowEntry(
+        key: 'follow-bangumi-2',
+        title: '乙剧',
+        platform: FollowPlatform.bangumi,
+        externalId: '2',
+        addedAt: 2000,
+      ),
+    );
+    await store.addFollow(
+      const FollowEntry(
+        key: 'follow-trakt-3',
+        title: '丙剧',
+        platform: FollowPlatform.trakt,
+        externalId: '3',
+        addedAt: 3000,
+      ),
+    );
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(LcbApp(store: store));
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.tap(find.byKey(const ValueKey('shell-nav-item-mine')));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('追剧排行'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('追剧排行'), findsOneWidget);
+    expect(find.text('按加入时间 · 前 3 名'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('arcane-mine-follow-empty')),
+      findsNothing,
+    );
+    expect(find.byKey(const ValueKey('arcane-mine-follow-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('arcane-mine-follow-3')), findsOneWidget);
+    expect(find.text('丙剧'), findsOneWidget);
+    expect(find.text('乙剧'), findsOneWidget);
+    expect(find.text('甲剧'), findsOneWidget);
+    // 平台标签用原名。
+    expect(find.text('Bangumi'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 }

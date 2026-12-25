@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/store_scope.dart';
 import '../../core/nav.dart';
+import '../../core/detail_nav.dart';
 import '../../core/theme.dart';
 import '../../models/models.dart';
 import '../../services/store.dart';
@@ -499,6 +500,12 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
       }
     }
     final top = data.topTitles(3);
+    // 追剧排行：只从真实追剧列表来，按「加入时间」新到旧取前三。
+    // 追剧列表为空时就如实写空态，不拿观看历史冒充追剧。
+    final followTop = [
+      ...StoreScope.of(context).follows,
+    ]..sort((a, b) => b.addedAt.compareTo(a.addedAt));
+    final followTopThree = followTop.take(3).toList();
     // 真实题材分布：源数据给了 categories 就按题材聚合，没有的归到「未分类」。
     final categoryRows = data.categoryTotals(limit: 5);
     final hasCategoryData =
@@ -768,10 +775,105 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
                   ],
                 ),
               ),
+          const SizedBox(height: 12),
+          Divider(height: 1, color: divider),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Text(
+                '追剧排行',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: ink,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '按加入时间 · 前 3 名',
+                style: TextStyle(fontSize: 11, color: quiet),
+              ),
+            ],
+          ),
+          if (followTopThree.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                '还没有追剧，详情页点「追剧」加入',
+                key: const ValueKey('arcane-mine-follow-empty'),
+                style: TextStyle(fontSize: 12, color: quiet),
+              ),
+            )
+          else
+            for (var i = 0; i < followTopThree.length; i++)
+              InkWell(
+                key: ValueKey('arcane-mine-follow-${i + 1}'),
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => _openFollow(followTopThree[i]),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 22,
+                        height: 22,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: track,
+                        ),
+                        child: Text(
+                          '${i + 1}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: accent,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          followTopThree[i].title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: ink,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        _followPlatformLabel(followTopThree[i].platform),
+                        style: TextStyle(fontSize: 11.5, color: quiet),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
         ],
       ),
     );
   }
+
+  /// 点追剧排行打开详情：用追剧条目里记的平台 id 与标题起详情页，
+  /// 与追剧日历里打开原资源是同一条路径。
+  void _openFollow(FollowEntry entry) {
+    LcbDetailScope.openOf(
+      context,
+      MediaItem(
+        id: entry.externalId.isEmpty ? entry.key : entry.externalId,
+        title: entry.title,
+        sourceName: entry.platform.label,
+        image: entry.poster.isEmpty ? null : entry.poster,
+      ),
+    );
+  }
+
+  /// 排行右侧的平台标签：Trakt / Bangumi 用原名，未登录平台不显示。
+  String _followPlatformLabel(FollowPlatform platform) => platform.label;
 
   /// 观看活动月历：可切换月份、点选任意一天回填卡片；有观看记录的日期带圆点。
   Widget _buildMonthCalendar({
