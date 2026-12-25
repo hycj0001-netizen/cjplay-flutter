@@ -121,4 +121,40 @@ void main() {
     expect(find.byKey(const ValueKey('arcane-mine-list')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('我的页管理显示内容：可关掉更新提示与观看日历，并写进偏好', (tester) async {
+    await pumpPhone(tester);
+    expect(find.byKey(const ValueKey('arcane-mine-updates')), findsOneWidget);
+    expect(find.byKey(const ValueKey('arcane-mine-calendar')), findsOneWidget);
+
+    final manage = find.byKey(const ValueKey('arcane-mine-manage'));
+    await tester.tap(manage);
+    await tester.pumpAndSettle();
+
+    final calendarChip = find.byKey(
+      const ValueKey('arcane-mine-toggle-calendar'),
+    );
+    final updatesChip = find.byKey(
+      const ValueKey('arcane-mine-toggle-updates'),
+    );
+    expect(calendarChip, findsOneWidget);
+    expect(updatesChip, findsOneWidget);
+
+    // 关掉更新提示：那一行消失。
+    await tester.tap(updatesChip);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('arcane-mine-updates')), findsNothing);
+
+    // 关掉观看日历：日历按钮与展开面板一起收起。
+    await tester.tap(calendarChip);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('arcane-mine-calendar')), findsNothing);
+
+    // 选择写进偏好：hidden 列表里带上这两个 id。
+    final prefs = await SharedPreferences.getInstance();
+    final hidden = prefs.getString('flutter.arcaneMineHiddenModules') ?? '';
+    expect(hidden.contains('calendar'), isTrue);
+    expect(hidden.contains('updates'), isTrue);
+    expect(tester.takeException(), isNull);
+  });
 }

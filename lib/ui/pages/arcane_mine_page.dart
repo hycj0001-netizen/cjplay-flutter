@@ -39,6 +39,8 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
   bool _showQuickRow = true;
   bool _showRecent = true;
   bool _showStats = true;
+  bool _showCalendar = true;
+  bool _showUpdates = true;
 
   /// 0 = 观看活动主页；1 = 历史观看；2 = 我的收藏；3 = 追剧日历。
   int _panel = 0;
@@ -75,6 +77,8 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
         _showQuickRow = !hidden.contains('quick');
         _showRecent = !hidden.contains('recent');
         _showStats = !hidden.contains('stats');
+        _showCalendar = !hidden.contains('calendar');
+        _showUpdates = !hidden.contains('updates');
       });
     } on Object {
       // 没有插件/偏好损坏时保持三个模块全部显示。
@@ -88,6 +92,8 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
         if (!_showQuickRow) 'quick',
         if (!_showRecent) 'recent',
         if (!_showStats) 'stats',
+        if (!_showCalendar) 'calendar',
+        if (!_showUpdates) 'updates',
       ];
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_modulesKey, hidden.join(','));
@@ -102,6 +108,12 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
       if (id == 'quick') _showQuickRow = value;
       if (id == 'recent') _showRecent = value;
       if (id == 'stats') _showStats = value;
+      if (id == 'calendar') {
+        _showCalendar = value;
+        // 关掉观看日历时把展开的月历一起收起，否则留着一段无主的面板。
+        if (!value) _calendarOpen = false;
+      }
+      if (id == 'updates') _showUpdates = value;
     });
     unawaited(_saveModulePrefs());
   }
@@ -209,26 +221,33 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
                       ),
                     ),
                   const SizedBox(width: 6),
-                  IconButton(
-                    key: const ValueKey('arcane-mine-calendar'),
-                    tooltip: '观看日历',
-                    icon: Icon(
-                      CupertinoIcons.calendar,
-                      size: 26,
-                      color: dark ? const Color(0xFFE7EDF7) : const Color(0xFF1F2937),
+                  if (_showCalendar)
+                    IconButton(
+                      key: const ValueKey('arcane-mine-calendar'),
+                      tooltip: '观看日历',
+                      icon: Icon(
+                        CupertinoIcons.calendar,
+                        size: 26,
+                        color: dark
+                            ? const Color(0xFFE7EDF7)
+                            : const Color(0xFF1F2937),
+                      ),
+                      onPressed: () => setState(() {
+                        _calendarOpen = !_calendarOpen;
+                        if (_calendarOpen) {
+                          _calendarMonth = DateTime(
+                            selected.year,
+                            selected.month,
+                            1,
+                          );
+                        }
+                      }),
                     ),
-                    onPressed: () => setState(() {
-                      _calendarOpen = !_calendarOpen;
-                      if (_calendarOpen) {
-                        _calendarMonth = DateTime(selected.year, selected.month, 1);
-                      }
-                    }),
-                  ),
                 ],
               ),
             ),
             const SizedBox(height: 12),
-            if (_calendarOpen) ...[
+            if (_showCalendar && _calendarOpen) ...[
               _buildMonthCalendar(
                 dark: dark,
                 selected: selected,
@@ -236,19 +255,22 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
               ),
               const SizedBox(height: 12),
             ],
-            SizedBox(
-              height: 44,
-              child: Center(
-                child: Text(
-                  store.hasUnreadShortDramaUpdate ? '有新的更新' : '暂无更新',
-                  key: const ValueKey('arcane-mine-updates'),
-                  style: TextStyle(
-                    fontSize: 17,
-                    color: dark ? const Color(0xFF9AA7BA) : const Color(0xFF7C8798),
+            if (_showUpdates)
+              SizedBox(
+                height: 44,
+                child: Center(
+                  child: Text(
+                    store.hasUnreadShortDramaUpdate ? '有新的更新' : '暂无更新',
+                    key: const ValueKey('arcane-mine-updates'),
+                    style: TextStyle(
+                      fontSize: 17,
+                      color: dark
+                          ? const Color(0xFF9AA7BA)
+                          : const Color(0xFF7C8798),
+                    ),
                   ),
                 ),
               ),
-            ),
             if (_showActivityCards) ...[
             SizedBox(
               height: 248,
@@ -355,6 +377,18 @@ class _ArcaneMinePageState extends State<ArcaneMinePage> {
                       label: const Text('观看统计'),
                       selected: _showStats,
                       onSelected: (value) => _setModule('stats', value),
+                    ),
+                    FilterChip(
+                      key: const ValueKey('arcane-mine-toggle-calendar'),
+                      label: const Text('观看日历'),
+                      selected: _showCalendar,
+                      onSelected: (value) => _setModule('calendar', value),
+                    ),
+                    FilterChip(
+                      key: const ValueKey('arcane-mine-toggle-updates'),
+                      label: const Text('更新提示'),
+                      selected: _showUpdates,
+                      onSelected: (value) => _setModule('updates', value),
                     ),
                   ],
                 ),
