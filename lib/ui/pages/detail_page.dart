@@ -84,6 +84,18 @@ class _DetailPageState extends State<DetailPage> {
   List<String>? _aiEpisodes;
   bool _aiPrimed = false;
 
+  /// 安卓原版详情页顶部的小窗：进页自动开始解析播放，可暂停/继续/全屏/关掉。
+  /// 真解码在壳层的播放页里，所以小窗只表达状态，不伪造播放进度。
+  bool _miniClosed = false;
+  bool _inlineStarted = false;
+  bool _inlinePlaying = false;
+  double _inlineProgress = 0;
+  int get _inlineEpisodeIndex {
+    final i = widget.episodeIndex ?? 0;
+    if (episodes.isEmpty) return 0;
+    return i.clamp(0, episodes.length - 1);
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -226,6 +238,24 @@ class _DetailPageState extends State<DetailPage> {
     setState(() => _range = _rangeOf(index));
   }
 
+  /// 详情页顶部内联小窗的“全屏播放”：交给壳层起播当前这一集。
+  void _openMiniFullscreen() {
+    setState(() => _miniClosed = true);
+    _onPlayPrimary();
+  }
+
+  void _toggleInlinePlayback() {
+    setState(() {
+      _inlinePlaying = !_inlinePlaying;
+      _inlineProgress = _inlinePlaying ? 0.0 : _inlineProgress;
+    });
+    if (_inlinePlaying && !_inlineStarted) {
+      // 原版进详情就自动开始解析并播放；解析链路在壳层，这里点播放相当于
+      // 直接进全屏播放，未出画面不会假装有进度。
+      _openMiniFullscreen();
+    }
+  }
+
   /// Line chip: switches the selected play line and re-opens the grid on its
   /// first page.
   void _onSelectLine(int line) {
@@ -265,6 +295,12 @@ class _DetailPageState extends State<DetailPage> {
     // badge 文案只认「多版本列表」（单集电影仍显示「正片/原片」），
     // 宽度策略才看 kind，两套判定不可混用。
     final versionList = TitleCleanDisplay.looksLikeVersionList(episodes);
+    // 内联小窗是否给出“自动开始播放”的观感：只有真的能起播（有线路/集数）时。
+    final canPlayInline = widget.onPlay != null && episodes.isNotEmpty;
+    if (canPlayInline && !_inlineStarted) {
+      _inlineStarted = true;
+      _inlinePlaying = true;
+    }
     // Narrow phone chips show only a readable episode number; the full source
     // name lives in the long-press tooltip. Both are derived from the same raw
     // label so a tap still picks the exact same index.
@@ -344,6 +380,20 @@ class _DetailPageState extends State<DetailPage> {
               onComments: () => showCommentsDialog(context),
               onTmdb: _openTmdbMatch,
             ),
+            if (canPlayInline && !_miniClosed)
+              _InlineMiniPlayer(
+                title: item.title,
+                subtitle: episodes.isEmpty
+                    ? (item.tag ?? '')
+                    : episodes[_inlineEpisodeIndex],
+                playing: _inlinePlaying,
+                progress: _inlineProgress,
+                onTogglePlay: _toggleInlinePlayback,
+                onFullscreen: _openMiniFullscreen,
+                onProgress: (value) =>
+                    setState(() => _inlineProgress = value),
+                onClose: () => setState(() => _miniClosed = true),
+              ),
             Padding(
               padding: EdgeInsets.fromLTRB(pad, 25, pad, 0),
               child: Column(
@@ -1782,6 +1832,175 @@ class _FilterChip extends StatelessWidget {
               ],
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 安卓原版详情页顶部的小窗播放器：封面缩略图 + 正在解析/播放状态 + 进度条 +
+/// 暂停/继续 + 全屏 + 关闭。真正的解码在壳层播放页，所以这里只呈现状态，
+/// 不伪造已经出画面。
+class _InlineMiniPlayer extends StatelessWidget {
+  const _InlineMiniPlayer({
+    required this.title,
+    required this.subtitle,
+    required this.playing,
+    required this.progress,
+    required this.onTogglePlay,
+    required this.onFullscreen,
+    required this.onProgress,
+    required this.onClose,
+  });
+
+  final String title;
+  final String subtitle;
+  final bool playing;
+  final double progress;
+  final VoidCallback onTogglePlay;
+  final VoidCallback onFullscreen;
+  final ValueChanged<double> onProgress;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    return Padding(
+      key: const ValueKey('detail-inline-player'),
+      padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+      child: Material(
+        color: const Color(0xFF1C1C1E),
+        borderRadius: BorderRadius.circular(LcbRadius.panel),
+        child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(LcbRadius.panel),
+          border: Border.all(color: const Color(0x22FFFFFF)),
+        ),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 74,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF2C2C2E),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Icon(
+                    playing
+                        ? CupertinoIcons.pause_fill
+                        : CupertinoIcons.play_fill,
+                    size: 18,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        playing ? '正在解析 · 网页嗅探' : '小窗已暂停',
+                        key: const ValueKey('detail-inline-status'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '$title · $subtitle',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFFB9B9BE),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                _MiniIconButton(
+                  buttonKey: const ValueKey('detail-inline-play'),
+                  icon: playing
+                      ? CupertinoIcons.pause_fill
+                      : CupertinoIcons.play_fill,
+                  tooltip: playing ? '暂停' : '播放',
+                  onTap: onTogglePlay,
+                ),
+                _MiniIconButton(
+                  buttonKey: const ValueKey('detail-inline-fullscreen'),
+                  icon: Icons.fullscreen,
+                  tooltip: '全屏播放',
+                  onTap: onFullscreen,
+                ),
+                _MiniIconButton(
+                  buttonKey: const ValueKey('detail-inline-close'),
+                  icon: CupertinoIcons.xmark,
+                  tooltip: '关闭小窗',
+                  onTap: onClose,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            SliderTheme(
+              data: SliderThemeData(
+                trackHeight: 3,
+                thumbShape: const RoundSliderThumbShape(
+                  enabledThumbRadius: 5,
+                ),
+                overlayShape: SliderComponentShape.noOverlay,
+                activeTrackColor: LcbColors.primaryDim,
+                inactiveTrackColor: const Color(0x33FFFFFF),
+                thumbColor: LcbColors.primaryDim,
+              ),
+              child: Slider(
+                key: const ValueKey('detail-inline-progress'),
+                value: progress.clamp(0.0, 1.0),
+                onChanged: onProgress,
+              ),
+            ),
+            if (width < 360) const SizedBox(height: 0),
+          ],
+        ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniIconButton extends StatelessWidget {
+  const _MiniIconButton({
+    required this.buttonKey,
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final Key buttonKey;
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        key: buttonKey,
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: SizedBox(
+          width: 36,
+          height: 36,
+          child: Icon(icon, size: 18, color: Colors.white),
         ),
       ),
     );
