@@ -30,6 +30,7 @@ class DownloadTask {
     this.isHls = false,
     this.error,
     this.pausedByNetwork = false,
+    this.retryCount = 0,
     required this.createdAt,
   });
 
@@ -54,6 +55,9 @@ class DownloadTask {
   /// 由「仅 WiFi」自动暂停（切到移动网络），切回无线网时应自动恢复；
   /// 用户手动暂停的任务保持 pausedByNetwork=false，不会被自动拉起。
   bool pausedByNetwork;
+
+  /// 已自动重试过几次。落盘后重启仍保留，避免死循环重试把流量烧光。
+  int retryCount;
 
   /// 0..1；HLS 按分片计数，直链按字节（未知总长时返回 null 表示不确定）。
   double? get progress {
@@ -86,6 +90,7 @@ class DownloadTask {
     'isHls': isHls,
     'error': error,
     'pausedByNetwork': pausedByNetwork,
+    'retryCount': retryCount,
     'createdAt': createdAt,
   };
 
@@ -124,6 +129,7 @@ class DownloadTask {
       isHls: json['isHls'] == true,
       error: json['error'] is String ? json['error'] as String : null,
       pausedByNetwork: json['pausedByNetwork'] == true,
+      retryCount: intOf(json['retryCount']),
       createdAt: intOf(json['createdAt']),
     );
   }
@@ -419,6 +425,7 @@ class DownloadManager extends ChangeNotifier {
     task.status = DownloadStatus.paused;
     task.error = null;
     task.pausedByNetwork = false;
+    _cancelRetry(id);
     _clients.remove(id)?.close(force: true);
     notifyListeners();
     _scheduleSave();
@@ -435,6 +442,9 @@ class DownloadManager extends ChangeNotifier {
     task.status = DownloadStatus.queued;
     task.error = null;
     task.pausedByNetwork = false;
+    // 手动继续等于用户重新给机会：重试计数归零。
+    task.retryCount = 0;
+    _cancelRetry(id);
     notifyListeners();
     _scheduleSave();
     _kick();
@@ -452,6 +462,7 @@ class DownloadManager extends ChangeNotifier {
         task.status = DownloadStatus.paused;
         task.error = null;
         task.pausedByNetwork = false;
+        _cancelRetry(task.id);
         _clients.remove(task.id)?.close(force: true);
         changed = true;
       }
@@ -471,6 +482,8 @@ class DownloadManager extends ChangeNotifier {
         task.status = DownloadStatus.queued;
         task.error = null;
         task.pausedByNetwork = false;
+        task.retryCount = 0;
+        _cancelRetry(task.id);
         changed = true;
       }
     }
@@ -483,6 +496,7 @@ class DownloadManager extends ChangeNotifier {
   Future<void> remove(String id) async {
     final task = taskById(id);
     if (task == null) return;
+    _cancelRetry(id);
     _clients.remove(id)?.close(force: true);
     task.status = DownloadStatus.paused;
     _tasks.remove(task);
@@ -537,6 +551,34 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
+  /// 自动重试上限。3 次足够扛过常见抖动，又不至于把坏链一直挂着烧流量。
+  static const _maxAutoRetries = 3;
+
+  /// 每个任务的重试定时器；暂停/删除/销毁时都要取消，否则会把已停的
+  /// 任务又拉起来。
+  final Map<String, Timer> _retryTimers = {};
+
+  /// 退避：第 1 次 2 秒、第 2 次 4 秒、第 3 次 8 秒。
+  static Duration _retryDelay(int attempt) =>
+      Duration(seconds: 2 * (1 << (attempt - 1).clamp(0, 3)));
+
+  void _scheduleRetry(String id, Duration delay) {
+    _retryTimers.remove(id)?.cancel();
+    _retryTimers[id] = Timer(delay, () {
+      _retryTimers.remove(id);
+      if (_removed) return;
+      final task = taskById(id);
+      if (task == null) return;
+      // 期间被用户暂停/删除/已完成就不该再拉起。
+      if (task.status != DownloadStatus.queued) return;
+      _kick();
+    });
+  }
+
+  void _cancelRetry(String id) {
+    _retryTimers.remove(id)?.cancel();
+  }
+
   /// [generation] 是这一轮运行的代号：切网暂停后恢复会产生新的一轮，旧一轮
   /// 稍后从读超时里退出来时，不能覆盖新一轮的状态，也不能关掉新一轮的连接。
   Future<void> _run(DownloadTask task, int generation) async {
@@ -578,10 +620,27 @@ class DownloadManager extends ChangeNotifier {
           task.status != DownloadStatus.paused &&
           _tasks.contains(task) &&
           !_removed) {
-        task.status = DownloadStatus.failed;
-        task.error = _friendlyError(error);
-        notifyListeners();
-        _scheduleSave();
+        final message = _friendlyError(error);
+        // 自动重试：网络抖动、服务端 5xx、读超时这类问题重试往往就过了。
+        // 但次数有限（3 次，2s/4s/8s 退避），避免坏链把流量和电量烧光；
+        // 次数用完才标成失败，由用户决定手动重试。4xx（除 408/429）这类
+        // 客户端错误重试也不会变好，直接判定失败，别把失败状态拖后 14 秒。
+        if (_isRetryable(error) && task.retryCount < _maxAutoRetries) {
+          task.retryCount++;
+          final delay = _retryDelay(task.retryCount);
+          task.status = DownloadStatus.queued;
+          task.error =
+              '$message（${delay.inSeconds} 秒后自动重试 '
+              '${task.retryCount}/$_maxAutoRetries）';
+          notifyListeners();
+          _scheduleSave();
+          _scheduleRetry(task.id, delay);
+        } else {
+          task.status = DownloadStatus.failed;
+          task.error = '$message（已重试 $_maxAutoRetries 次）';
+          notifyListeners();
+          _scheduleSave();
+        }
       }
     } finally {
       // 只有最新一轮才有权关掉连接：旧一轮退出时若关掉，会把新一轮正在
@@ -1017,6 +1076,10 @@ class DownloadManager extends ChangeNotifier {
   void dispose() {
     _removed = true;
     _stopWifiWatch();
+    for (final timer in _retryTimers.values) {
+      timer.cancel();
+    }
+    _retryTimers.clear();
     _saveTimer?.cancel();
     for (final client in _clients.values) {
       client.close(force: true);
@@ -1032,6 +1095,10 @@ class DownloadManager extends ChangeNotifier {
     List<DownloadTask> tasks = const [],
   }) async {
     _stopWifiWatch();
+    for (final timer in _retryTimers.values) {
+      timer.cancel();
+    }
+    _retryTimers.clear();
     _saveTimer?.cancel();
     _saveTimer = null;
     for (final client in _clients.values) {
@@ -1093,6 +1160,28 @@ class DownloadManager extends ChangeNotifier {
     _loading = null;
     await ensureLoaded();
   }
+}
+
+/// 这个错误值不值得自动重试。
+///
+/// 可重试：连接类错误、超时、5xx、408（请求超时）、429（限流）。
+/// 不可重试：4xx 其余状态码（地址错、无权限、404）、格式问题（加密方式
+/// 不支持、播放列表结构不对、分片为空）——重试只会重复同样的失败。
+bool _isRetryable(Object error) {
+  if (error is FormatException) return false;
+  if (error is SocketException || error is TimeoutException) return true;
+  if (error is HttpException) {
+    final http = RegExp(r'HTTP (\d{3})').firstMatch(error.message);
+    final code = int.tryParse(http?.group(1) ?? '');
+    if (code == null) return true;
+    if (code == 408 || code == 429) return true;
+    return code >= 500;
+  }
+  final text = '$error';
+  if (text.contains('Connection closed') || text.contains('Connection reset')) {
+    return true;
+  }
+  return true;
 }
 
 String _friendlyError(Object error) {

@@ -891,4 +891,91 @@ void main() {
     expect(ranges[1], 'bytes=300-799');
     expect(ranges[2], 'bytes=800-1199');
   });
+
+  test('自动重试：5xx 会退避重试，第二次成功就完成', () async {
+    final payload = _pattern(1500, 31);
+    var hits = 0;
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      hits++;
+      // 第一次 503，第二次正常返回。
+      if (hits == 1) {
+        req.response.statusCode = HttpStatus.serviceUnavailable;
+        await req.response.close();
+        return;
+      }
+      req.response.add(payload);
+      await req.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+
+    final task = await manager.enqueue(
+      title: '抖动重试',
+      episode: '正片',
+      url: 'http://127.0.0.1:${server.port}/flaky.mp4',
+    );
+    await _waitUntil(
+      () => task.status == DownloadStatus.completed,
+      timeout: const Duration(seconds: 20),
+      reason: '5xx 后应自动重试并完成：${task.status} ${task.error}',
+    );
+    expect(hits, 2, reason: '应当正好重试一次');
+    expect(task.retryCount, 1);
+    expect(await File(task.filePath).readAsBytes(), payload);
+  });
+
+  test('自动重试：404 不重试，立即判失败', () async {
+    var hits = 0;
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      hits++;
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+
+    final task = await manager.enqueue(
+      title: '地址错',
+      episode: '正片',
+      url: 'http://127.0.0.1:${server.port}/missing.mp4',
+    );
+    await _waitUntil(
+      () => task.status == DownloadStatus.failed,
+      timeout: const Duration(seconds: 5),
+      reason: '404 应立即失败：${task.status}',
+    );
+    expect(hits, 1, reason: '404 不应重试');
+    expect(task.retryCount, 0);
+    expect(task.error, contains('404'));
+  });
+
+  test('自动重试：连续 5xx 用完 3 次后标成失败，重试计数留在任务上', () async {
+    var hits = 0;
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      hits++;
+      req.response.statusCode = HttpStatus.badGateway;
+      await req.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+
+    final task = await manager.enqueue(
+      title: '一直坏',
+      episode: '正片',
+      url: 'http://127.0.0.1:${server.port}/always502.mp4',
+    );
+    await _waitUntil(
+      () => task.status == DownloadStatus.failed,
+      timeout: const Duration(seconds: 30),
+      reason: '重试用尽后应失败：${task.status}',
+    );
+    // 首次 + 3 次重试 = 4 次请求。
+    expect(hits, 4, reason: '实际请求 $hits 次');
+    expect(task.retryCount, 3);
+    expect(task.error, contains('已重试 3 次'));
+
+    // 手动继续会把计数归零，再给 3 次机会。
+    await manager.resume(task.id);
+    expect(task.retryCount, 0);
+  });
 }
