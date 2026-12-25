@@ -978,4 +978,58 @@ void main() {
     await manager.resume(task.id);
     expect(task.retryCount, 0);
   });
+
+  test('入队按地址去重：同一流地址只留一条任务，重复调用返回同一条', () async {
+    final payload = _pattern(1024, 41);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      req.response.add(payload);
+      await req.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+    final url = 'http://127.0.0.1:${server.port}/same.mp4';
+
+    final first = await manager.enqueue(
+      title: '重复片',
+      episode: '第1集',
+      url: url,
+    );
+    // 再点两次同一个地址：不应新建任务。
+    final second = await manager.enqueue(
+      title: '重复片',
+      episode: '第1集',
+      url: url,
+    );
+    final third = await manager.enqueue(
+      title: '重复片',
+      episode: '第1集',
+      url: url,
+    );
+    expect(second.id, first.id);
+    expect(third.id, first.id);
+    expect(manager.tasks, hasLength(1));
+
+    await _waitUntil(
+      () => first.status == DownloadStatus.completed,
+      reason: '去重后的任务应正常完成：${first.status} ${first.error}',
+    );
+    // 完成后再次入队：仍返回同一条（就是已缓存的那条），不重复下载。
+    final afterDone = await manager.enqueue(
+      title: '重复片',
+      episode: '第1集',
+      url: url,
+    );
+    expect(afterDone.id, first.id);
+    expect(afterDone.status, DownloadStatus.completed);
+    expect(manager.tasks, hasLength(1));
+
+    // 不同地址仍是两条独立任务。
+    final other = await manager.enqueue(
+      title: '另一片',
+      episode: '第1集',
+      url: 'http://127.0.0.1:${server.port}/other.mp4',
+    );
+    expect(other.id, isNot(first.id));
+    expect(manager.tasks, hasLength(2));
+  });
 }

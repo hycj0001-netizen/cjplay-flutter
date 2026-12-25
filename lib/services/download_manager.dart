@@ -375,6 +375,20 @@ class DownloadManager extends ChangeNotifier {
     return (files: files, bytes: bytes);
   }
 
+  /// 同一地址只保留一条任务。
+  ///
+  /// 详情页反复点同一集的「下载」、或从下载弹框里重复勾选，都会带着同一个
+  /// 流地址再进一次。以前每次都新建任务，结果是队列里躺着几条同源任务：
+  /// 并发被它们占满、同一文件被重复下载，删除时还要一条条清。
+  ///
+  /// 命中已有任务时直接把它返回（已完成的就是已缓存），不新建、不重复排队。
+  DownloadTask? taskByUrl(String url) {
+    for (final task in _tasks) {
+      if (task.url == url) return task;
+    }
+    return null;
+  }
+
   Future<DownloadTask> enqueue({
     required String title,
     required String episode,
@@ -383,6 +397,8 @@ class DownloadManager extends ChangeNotifier {
     String? extHint,
   }) async {
     await ensureLoaded();
+    final existing = taskByUrl(url);
+    if (existing != null) return existing;
     final now = DateTime.now();
     final id = '${now.microsecondsSinceEpoch}-${_counter++}';
     final hls = _looksLikeHls(url, extHint);
