@@ -417,4 +417,77 @@ void main() {
     expect(find.text('等待重试 2/3'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('缓存页排序：按体积最大 / 按状态，并写进偏好', (tester) async {
+    // 三个任务：体积不同、状态不同、加入时间不同。
+    final small = DownloadTask(
+      id: 's-small',
+      title: '小文件',
+      episode: '正片',
+      url: 'http://127.0.0.1:1/s.mp4',
+      filePath: '${tempDir.path}/s.mp4',
+      status: DownloadStatus.completed,
+      receivedBytes: 100,
+      totalBytes: 100,
+      createdAt: 3000,
+    );
+    final big = DownloadTask(
+      id: 's-big',
+      title: '大文件',
+      episode: '正片',
+      url: 'http://127.0.0.1:1/b.mp4',
+      filePath: '${tempDir.path}/b.mp4',
+      status: DownloadStatus.failed,
+      receivedBytes: 900,
+      totalBytes: 900,
+      createdAt: 1000,
+    );
+    final mid = DownloadTask(
+      id: 's-mid',
+      title: '中等文件',
+      episode: '正片',
+      url: 'http://127.0.0.1:1/m.mp4',
+      filePath: '${tempDir.path}/m.mp4',
+      status: DownloadStatus.paused,
+      receivedBytes: 500,
+      totalBytes: 500,
+      createdAt: 2000,
+    );
+    await tester.runAsync(() async {
+      await manager.resetForTests(
+        directory: tempDir,
+        tasks: [small, big, mid],
+      );
+    });
+
+    await pumpPageAwaitingStats(tester);
+
+    /// 按任务容器的 key 读出真实渲染顺序，避免把统计行之类的文本算进来。
+    List<String> order() => tester
+        .widgetList<Container>(find.byType(Container))
+        .map((w) => w.key)
+        .whereType<ValueKey<String>>()
+        .map((k) => k.value)
+        .where((v) => v.startsWith('arcane-cache-task-'))
+        .map((v) => v.substring('arcane-cache-task-'.length))
+        .toList();
+
+    // 默认「最近加入」：createdAt 3000 的小文件在最前。
+    expect(order(), ['s-small', 's-mid', 's-big']);
+
+    // 切「体积最大」：900 > 500 > 100。
+    await tester.tap(find.byKey(const ValueKey('arcane-cache-sort-largest')));
+    await tester.pumpAndSettle();
+    expect(order(), ['s-big', 's-mid', 's-small']);
+
+    // 切「按状态」：失败(2) → 已完成(3) → 已暂停(4)。
+    await tester.tap(find.byKey(const ValueKey('arcane-cache-sort-status')));
+    await tester.pumpAndSettle();
+    expect(order(), ['s-big', 's-small', 's-mid']);
+
+    // 偏好落盘，重进页面按上次的选择排序。
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('flutter.arcaneCacheSort'), 'status');
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/theme.dart';
 import '../../services/download_manager.dart';
@@ -19,6 +20,16 @@ class ArcaneCachePage extends StatefulWidget {
   State<ArcaneCachePage> createState() => _ArcaneCachePageState();
 }
 
+/// 缓存任务的排序方式。三种都只用任务自身的真实字段，不猜。
+enum _CacheSort {
+  recent('最近加入'),
+  largest('体积最大'),
+  status('按状态');
+
+  const _CacheSort(this.label);
+  final String label;
+}
+
 class _ArcaneCachePageState extends State<ArcaneCachePage> {
   final DownloadManager _manager = DownloadManager.instance;
   ({int files, int bytes}) _stats = (files: 0, bytes: 0);
@@ -26,6 +37,61 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
 
   /// 任务列表筛选：null = 全部；否则只看该状态。
   DownloadStatus? _filter;
+
+  /// 任务排序方式。默认「最近加入」——刚点的下载就在最上面。
+  _CacheSort _sort = _CacheSort.recent;
+  static const _sortPrefsKey = 'flutter.arcaneCacheSort';
+
+  Future<void> _loadSortPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_sortPrefsKey);
+      if (raw == null || !mounted) return;
+      final found = _CacheSort.values.where((s) => s.name == raw);
+      if (found.isEmpty) return;
+      setState(() => _sort = found.first);
+    } on Object {
+      // 偏好不可用时保持默认排序。
+    }
+  }
+
+  /// 排序比较器：三种方式都以「时间」做最终打破平局，列表顺序才稳定。
+  int _compareTasks(DownloadTask a, DownloadTask b) {
+    switch (_sort) {
+      case _CacheSort.recent:
+        return b.createdAt.compareTo(a.createdAt);
+      case _CacheSort.largest:
+        // 总长未知（HLS 按分片记、直链还没拿到 contentLength）时退回已下载量。
+        final bySize = _sizeOf(b).compareTo(_sizeOf(a));
+        return bySize != 0 ? bySize : b.createdAt.compareTo(a.createdAt);
+      case _CacheSort.status:
+        final byStatus = _statusRank(a).compareTo(_statusRank(b));
+        return byStatus != 0 ? byStatus : b.createdAt.compareTo(a.createdAt);
+    }
+  }
+
+  static int _sizeOf(DownloadTask task) =>
+      task.totalBytes > 0 ? task.totalBytes : task.receivedBytes;
+
+  /// 进行中 → 排队 → 失败 → 已完成 → 已暂停：需要处理的排前面。
+  static int _statusRank(DownloadTask task) => switch (task.status) {
+        DownloadStatus.downloading => 0,
+        DownloadStatus.queued => 1,
+        DownloadStatus.failed => 2,
+        DownloadStatus.completed => 3,
+        DownloadStatus.paused => 4,
+      };
+
+  Future<void> _setSort(_CacheSort next) async {
+    if (_sort == next) return;
+    setState(() => _sort = next);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_sortPrefsKey, next.name);
+    } on Object {
+      // 写不进去也不回滚：本次会话按新排序显示。
+    }
+  }
 
   /// 「全部暂停 / 全部继续」这种批量小按钮的统一尺寸：比主按钮小一圈，
   /// 允许在窄屏换行，不撑高工具栏。
@@ -41,6 +107,7 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
     _manager.addListener(_onChanged);
     unawaited(_manager.ensureLoaded());
     unawaited(_refreshStats());
+    unawaited(_loadSortPrefs());
   }
 
   @override
@@ -99,8 +166,7 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
     final dark = LcbColors.isDark;
     final ink = dark ? const Color(0xFFF1F5FB) : const Color(0xFF1F2937);
     final quiet = dark ? const Color(0xFF9AA7BA) : const Color(0xFF7C8798);
-    final allTasks = [..._manager.tasks]
-      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final allTasks = [..._manager.tasks]..sort(_compareTasks);
     final tasks = _filter == null
         ? allTasks
         : [
@@ -317,6 +383,58 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: _filter == entry.$2
+                                ? FontWeight.w700
+                                : FontWeight.w400,
+                            color: ink,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              // 排序是本地偏好（flutter.arcaneCacheSort），重开页面仍按上次的选择。
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    '排序',
+                    style: TextStyle(fontSize: 12, color: quiet),
+                  ),
+                  for (final mode in _CacheSort.values)
+                    InkWell(
+                      key: ValueKey('arcane-cache-sort-${mode.name}'),
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => unawaited(_setSort(mode)),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _sort == mode
+                              ? (dark
+                                    ? const Color(0x33FFFFFF)
+                                    : const Color(0xFFE4EAF3))
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: _sort == mode
+                                ? (dark
+                                      ? const Color(0x66FFFFFF)
+                                      : const Color(0xFF3E5F8C))
+                                : (dark
+                                      ? const Color(0x22FFFFFF)
+                                      : const Color(0xFFDCE4EF)),
+                          ),
+                        ),
+                        child: Text(
+                          mode.label,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: _sort == mode
                                 ? FontWeight.w700
                                 : FontWeight.w400,
                             color: ink,
