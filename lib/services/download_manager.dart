@@ -29,6 +29,7 @@ class DownloadTask {
     this.segmentsTotal = 0,
     this.isHls = false,
     this.error,
+    this.pausedByNetwork = false,
     required this.createdAt,
   });
 
@@ -48,6 +49,10 @@ class DownloadTask {
   int segmentsDone;
   int segmentsTotal;
   String? error;
+
+  /// 由「仅 WiFi」自动暂停（切到移动网络），切回无线网时应自动恢复；
+  /// 用户手动暂停的任务保持 pausedByNetwork=false，不会被自动拉起。
+  bool pausedByNetwork;
 
   /// 0..1；HLS 按分片计数，直链按字节（未知总长时返回 null 表示不确定）。
   double? get progress {
@@ -79,6 +84,7 @@ class DownloadTask {
     'segmentsTotal': segmentsTotal,
     'isHls': isHls,
     'error': error,
+    'pausedByNetwork': pausedByNetwork,
     'createdAt': createdAt,
   };
 
@@ -116,6 +122,7 @@ class DownloadTask {
       segmentsTotal: intOf(json['segmentsTotal']),
       isHls: json['isHls'] == true,
       error: json['error'] is String ? json['error'] as String : null,
+      pausedByNetwork: json['pausedByNetwork'] == true,
       createdAt: intOf(json['createdAt']),
     );
   }
@@ -133,18 +140,29 @@ class DownloadManager extends ChangeNotifier {
   @visibleForTesting
   static Directory? overrideDirectory;
 
+  /// 测试缝：网络类型判定。返回 true 表示当前允许下载（无线/有线），false
+  /// 表示只有移动网络。真实环境走 [NetworkInterface.list]，测试里直接注入。
+  @visibleForTesting
+  static bool Function()? networkProbeOverride;
+
   final List<DownloadTask> _tasks = [];
   final Map<String, HttpClient> _clients = {};
   bool _onlyWifi = false;
   bool _loaded = false;
   Future<void>? _loading;
   final Set<String> _activeIds = <String>{};
+  /// 每个任务当前那一轮 `_run` 的代号。旧的 `_run` 结束时会带着过期代号回来，
+  /// 不能让它把新一轮占用的槽位删掉（切网暂停/续传会同时存在两轮）。
+  final Map<String, int> _activeGenerations = <String, int>{};
+  int _generation = 0;
   int _concurrency = 1;
   bool _removed = false;
   int _counter = 0;
   int _lastNotifyMs = 0;
   Timer? _saveTimer;
+  Timer? _wifiTimer;
   SharedPreferences? _prefs;
+  bool? _lastWifiOk;
 
   List<DownloadTask> get tasks => List.unmodifiable(_tasks);
   bool get onlyWifi => _onlyWifi;
@@ -196,6 +214,7 @@ class DownloadManager extends ChangeNotifier {
       // 旧数据/插件异常不影响应用启动。
     }
     _loaded = true;
+    if (_onlyWifi) _startWifiWatch();
     notifyListeners();
     _kick();
   }
@@ -204,8 +223,81 @@ class DownloadManager extends ChangeNotifier {
     await ensureLoaded();
     if (_onlyWifi == value) return;
     _onlyWifi = value;
+    if (_onlyWifi) {
+      _startWifiWatch();
+    } else {
+      _stopWifiWatch();
+      // 关掉“仅 WiFi”后，被网络自动暂停的任务应立即恢复。
+      for (final task in _tasks) {
+        if (task.pausedByNetwork) {
+          task.pausedByNetwork = false;
+          task.status = DownloadStatus.queued;
+          task.error = null;
+        }
+      }
+      _kick();
+    }
     notifyListeners();
     unawaited(flush());
+  }
+
+  /// 仅 WiFi 的实时监听：每 4 秒确认一次网络类型。切到蜂窝时把正在下载的
+  /// 任务标成「网络暂停」并断开连接；切回无线时只恢复这些网络暂停的任务，
+  /// 用户手动暂停的保持不动。
+  void _startWifiWatch() {
+    if (_wifiTimer != null) return;
+    _lastWifiOk = null;
+    _wifiTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      unawaited(_checkWifiAndAct());
+    });
+    unawaited(_checkWifiAndAct());
+  }
+
+  void _stopWifiWatch() {
+    _wifiTimer?.cancel();
+    _wifiTimer = null;
+    _lastWifiOk = null;
+  }
+
+  Future<void> _checkWifiAndAct() async {
+    if (_removed || !_onlyWifi) return;
+    final allowed = await _networkAllowed();
+    if (_removed || !_onlyWifi) return;
+    final previous = _lastWifiOk;
+    _lastWifiOk = allowed;
+    if (allowed == previous) return;
+    if (!allowed) {
+      var changed = false;
+      for (final task in _tasks) {
+        if (task.status == DownloadStatus.downloading ||
+            task.status == DownloadStatus.queued) {
+          task.status = DownloadStatus.paused;
+          task.pausedByNetwork = true;
+          task.error = '仅 WiFi 下载：网络已切到移动数据，已自动暂停';
+          _clients.remove(task.id)?.close(force: true);
+          changed = true;
+        }
+      }
+      if (changed) {
+        notifyListeners();
+        _scheduleSave();
+      }
+      return;
+    }
+    var resumed = false;
+    for (final task in _tasks) {
+      if (task.pausedByNetwork) {
+        task.pausedByNetwork = false;
+        task.status = DownloadStatus.queued;
+        task.error = null;
+        resumed = true;
+      }
+    }
+    if (resumed) {
+      notifyListeners();
+      _scheduleSave();
+      _kick();
+    }
   }
 
   /// 同时下载的任务数（1～3，默认 1 保持串行）；修改后立即调度排队任务并落盘。
@@ -280,6 +372,7 @@ class DownloadManager extends ChangeNotifier {
     }
     task.status = DownloadStatus.paused;
     task.error = null;
+    task.pausedByNetwork = false;
     _clients.remove(id)?.close(force: true);
     notifyListeners();
     _scheduleSave();
@@ -295,6 +388,7 @@ class DownloadManager extends ChangeNotifier {
     }
     task.status = DownloadStatus.queued;
     task.error = null;
+    task.pausedByNetwork = false;
     notifyListeners();
     _scheduleSave();
     _kick();
@@ -326,6 +420,13 @@ class DownloadManager extends ChangeNotifier {
 
   void _kick() {
     if (_removed) return;
+    // 被暂停/网络切走的任务不会继续收数据，但它的 `_run` 可能还挂在一次
+    // 读超时上（最长 25 秒）。先按状态把这类「占着槽位却不在下载」的 id
+    // 清掉，否则续传会一直排在队列里不动。
+    _activeIds.removeWhere((id) {
+      final task = taskById(id);
+      return task == null || task.status != DownloadStatus.downloading;
+    });
     while (_activeIds.length < _concurrency) {
       DownloadTask? next;
       for (final task in _tasks) {
@@ -338,20 +439,29 @@ class DownloadManager extends ChangeNotifier {
       if (next == null) return;
       final task = next;
       _activeIds.add(task.id);
+      final generation = ++_generation;
+      _activeGenerations[task.id] = generation;
       unawaited(
-        _run(task).whenComplete(() {
-          _activeIds.remove(task.id);
+        _run(task, generation).whenComplete(() {
+          if (_activeGenerations[task.id] == generation) {
+            _activeGenerations.remove(task.id);
+            _activeIds.remove(task.id);
+          }
           _kick();
         }),
       );
     }
   }
 
-  Future<void> _run(DownloadTask task) async {
+  /// [generation] 是这一轮运行的代号：切网暂停后恢复会产生新的一轮，旧一轮
+  /// 稍后从读超时里退出来时，不能覆盖新一轮的状态，也不能关掉新一轮的连接。
+  Future<void> _run(DownloadTask task, int generation) async {
+    bool isCurrent() => _activeGenerations[task.id] == generation;
     if (_removed) return;
     if (!await _networkAllowed()) {
       if (task.status == DownloadStatus.queued) {
         task.status = DownloadStatus.paused;
+        task.pausedByNetwork = true;
         task.error = '仅 WiFi 下载：当前是移动网络，已暂停';
         notifyListeners();
         _scheduleSave();
@@ -368,7 +478,9 @@ class DownloadManager extends ChangeNotifier {
       } else {
         await _runDirect(task);
       }
-      if (_tasks.contains(task) && task.status != DownloadStatus.paused) {
+      if (isCurrent() &&
+          _tasks.contains(task) &&
+          task.status != DownloadStatus.paused) {
         task.status = DownloadStatus.completed;
         task.error = null;
         task.receivedBytes = task.totalBytes > 0
@@ -378,7 +490,8 @@ class DownloadManager extends ChangeNotifier {
         _scheduleSave();
       }
     } on Object catch (error) {
-      if (task.status != DownloadStatus.paused &&
+      if (isCurrent() &&
+          task.status != DownloadStatus.paused &&
           _tasks.contains(task) &&
           !_removed) {
         task.status = DownloadStatus.failed;
@@ -387,12 +500,18 @@ class DownloadManager extends ChangeNotifier {
         _scheduleSave();
       }
     } finally {
-      _clients.remove(task.id)?.close(force: true);
+      // 只有最新一轮才有权关掉连接：旧一轮退出时若关掉，会把新一轮正在
+      // 读的 client 一起打断（切网恢复后表现为永远停在 queued）。
+      if (isCurrent()) {
+        _clients.remove(task.id)?.close(force: true);
+      }
     }
   }
 
   Future<bool> _networkAllowed() async {
     if (!_onlyWifi) return true;
+    final probe = networkProbeOverride;
+    if (probe != null) return probe();
     try {
       final interfaces = await NetworkInterface.list(
         type: InternetAddressType.IPv4,
@@ -419,6 +538,10 @@ class DownloadManager extends ChangeNotifier {
       return true;
     }
   }
+
+  /// 测试用：立刻跑一次「仅 WiFi」网络检查，不必等 4 秒定时器。
+  @visibleForTesting
+  Future<void> checkNetworkNow() => _checkWifiAndAct();
 
   Future<void> _runDirect(DownloadTask task) async {
     final dest = File(task.filePath);
@@ -663,6 +786,7 @@ class DownloadManager extends ChangeNotifier {
   @override
   void dispose() {
     _removed = true;
+    _stopWifiWatch();
     _saveTimer?.cancel();
     for (final client in _clients.values) {
       client.close(force: true);
@@ -674,6 +798,7 @@ class DownloadManager extends ChangeNotifier {
   /// 测试用：清空内存、临时目录与持久化状态。
   @visibleForTesting
   Future<void> resetForTests({Directory? directory}) async {
+    _stopWifiWatch();
     _saveTimer?.cancel();
     _saveTimer = null;
     for (final client in _clients.values) {
@@ -688,6 +813,7 @@ class DownloadManager extends ChangeNotifier {
     _loading = null;
     _prefs = null;
     _onlyWifi = false;
+    _lastWifiOk = null;
     overrideDirectory = directory;
     notifyListeners();
     try {

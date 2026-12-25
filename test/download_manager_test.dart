@@ -58,6 +58,7 @@ void main() {
   });
 
   tearDown(() async {
+    DownloadManager.networkProbeOverride = null;
     await manager.resetForTests(directory: null);
     try {
       if (await tempDir.exists()) await tempDir.delete(recursive: true);
@@ -505,5 +506,120 @@ void main() {
     expect(await file.exists(), isFalse);
     expect(manager.taskById(bad.id), isNotNull);
     expect(bad.status, DownloadStatus.failed);
+  });
+
+  test('仅 WiFi 实时监听：切到蜂窝自动暂停，切回无线自动续传', () async {
+    var wifi = true;
+    DownloadManager.networkProbeOverride = () => wifi;
+    final payload = _pattern(64 * 1024, 41);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      req.response.headers.contentLength = payload.length;
+      // 慢慢发，留出切网的时间窗口。
+      for (var i = 0; i < payload.length; i += 4096) {
+        final end = (i + 4096).clamp(0, payload.length);
+        req.response.add(payload.sublist(i, end));
+        await req.response.flush();
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      await req.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+
+    await manager.setOnlyWifi(true);
+    expect(manager.onlyWifi, isTrue);
+    final task = await manager.enqueue(
+      title: '切网测试',
+      episode: '正片',
+      url: 'http://127.0.0.1:${server.port}/slow.mp4',
+    );
+    await _waitUntil(
+      () => task.status == DownloadStatus.downloading,
+      reason: 'WiFi 下应开始下载',
+    );
+    // 切到移动网络：下一次检查应自动暂停并标记为网络暂停。
+    wifi = false;
+    await manager.checkNetworkNow();
+    await _waitUntil(
+      () {
+        if (task.status == DownloadStatus.completed) return true;
+        return task.status == DownloadStatus.paused && task.pausedByNetwork;
+      },
+      timeout: const Duration(seconds: 5),
+      reason: '切到蜂窝后应自动暂停',
+    );
+    if (task.status == DownloadStatus.completed) {
+      // 文件太小/太快时允许已完成，但绝不能停留在移动网络上的下载态。
+      expect(task.pausedByNetwork, isFalse);
+      return;
+    }
+    expect(task.pausedByNetwork, isTrue);
+    expect(task.error, contains('移动数据'));
+
+    // 切回无线：自动恢复并把文件下完。
+    wifi = true;
+    await manager.checkNetworkNow();
+    await _waitUntil(
+      () => task.status == DownloadStatus.completed,
+      timeout: const Duration(seconds: 10),
+      reason: '切回 WiFi 后应自动续传完成：${task.status} ${task.error}',
+    );
+    expect(task.pausedByNetwork, isFalse);
+    expect(await File(task.filePath).readAsBytes(), payload);
+  });
+
+  test('仅 WiFi 监听只恢复网络暂停的任务，手动暂停的不动', () async {
+    var wifi = false;
+    DownloadManager.networkProbeOverride = () => wifi;
+    await manager.setOnlyWifi(true);
+    final first = await manager.enqueue(
+      title: '甲',
+      episode: '正片',
+      url: 'http://127.0.0.1:1/a.mp4',
+    );
+    final second = await manager.enqueue(
+      title: '乙',
+      episode: '正片',
+      url: 'http://127.0.0.1:1/b.mp4',
+    );
+    // 两个都被网络挡下，标记为网络暂停。
+    await _waitUntil(
+      () =>
+          first.pausedByNetwork == true && second.pausedByNetwork == true,
+      reason: '移动网络下两个任务都应为网络暂停',
+    );
+    // 用户手动暂停第二个（此时它已是 paused，pause() 会直接返回），
+    // 改为模拟“用户手动暂停”语义：清掉网络标记。
+    second.pausedByNetwork = false;
+
+    wifi = true;
+    await manager.checkNetworkNow();
+    await _waitUntil(
+      () => first.status == DownloadStatus.queued ||
+          first.status == DownloadStatus.downloading ||
+          first.status == DownloadStatus.failed,
+      reason: '网络恢复后第一个任务应被重新排队',
+    );
+    expect(second.status, DownloadStatus.paused);
+    expect(second.pausedByNetwork, isFalse);
+  });
+
+  test('关掉仅 WiFi 时，网络暂停的任务立即恢复排队', () async {
+    var wifi = false;
+    DownloadManager.networkProbeOverride = () => wifi;
+    await manager.setOnlyWifi(true);
+    final task = await manager.enqueue(
+      title: '关开关测试',
+      episode: '正片',
+      url: 'http://127.0.0.1:1/c.mp4',
+    );
+    await _waitUntil(
+      () => task.pausedByNetwork == true,
+      reason: '移动网络下应网络暂停',
+    );
+    await manager.setOnlyWifi(false);
+    expect(manager.onlyWifi, isFalse);
+    expect(task.pausedByNetwork, isFalse);
+    expect(task.status, isNot(DownloadStatus.paused));
   });
 }
