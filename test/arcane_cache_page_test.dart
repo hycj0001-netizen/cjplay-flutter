@@ -330,4 +330,22 @@ void main() {
     expect(find.text('还没有已完成的缓存文件'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('缓存页批量按钮：全部暂停 / 全部继续按任务状态启用', (tester) async {
+    await pumpPageAwaitingStats(tester);
+    final pauseAll = find.byKey(const ValueKey('arcane-cache-pause-all'));
+    final resumeAll = find.byKey(const ValueKey('arcane-cache-resume-all'));
+    await tester.scrollUntilVisible(
+      pauseAll,
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(pauseAll, findsOneWidget);
+    expect(resumeAll, findsOneWidget);
+    // 没有任务时两个按钮都是禁用态。
+    expect(tester.widget<TextButton>(pauseAll).onPressed, isNull);
+    expect(tester.widget<TextButton>(resumeAll).onPressed, isNull);
+    expect(tester.takeException(), isNull);
+  });
 }

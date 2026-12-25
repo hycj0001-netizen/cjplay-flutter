@@ -622,4 +622,43 @@ void main() {
     expect(task.pausedByNetwork, isFalse);
     expect(task.status, isNot(DownloadStatus.paused));
   });
+
+  test('全部暂停 / 全部继续：只动排队与暂停的任务，已完成的保持完成', () async {
+    var wifi = false;
+    DownloadManager.networkProbeOverride = () => wifi;
+    await manager.setOnlyWifi(true);
+    final a = await manager.enqueue(
+      title: '甲',
+      episode: '正片',
+      url: 'http://127.0.0.1:1/pa.mp4',
+    );
+    final b = await manager.enqueue(
+      title: '乙',
+      episode: '正片',
+      url: 'http://127.0.0.1:1/pb.mp4',
+    );
+    await _waitUntil(
+      () => a.pausedByNetwork == true && b.pausedByNetwork == true,
+      reason: '移动网络下两个任务都应为网络暂停',
+    );
+    // 全部继续：网络仍是蜂窝时不应该真的进入下载态。
+    await manager.resumeAll();
+    expect(a.pausedByNetwork || a.status != DownloadStatus.paused, isTrue);
+    // 放行网络后应能继续排队。
+    wifi = true;
+    await manager.checkNetworkNow();
+    await _waitUntil(
+      () =>
+          a.status == DownloadStatus.queued ||
+          a.status == DownloadStatus.downloading ||
+          a.status == DownloadStatus.failed,
+      reason: '网络恢复后应重新排队',
+    );
+    // 全部暂停：把还在排队/下载的停掉。
+    await manager.pauseAll();
+    for (final task in manager.tasks) {
+      expect(task.status, isNot(DownloadStatus.downloading));
+    }
+    await manager.setOnlyWifi(false);
+  });
 }

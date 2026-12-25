@@ -416,6 +416,44 @@ class DownloadManager extends ChangeNotifier {
 
   Future<void> retry(String id) => resume(id);
 
+  /// 全部暂停：把正在下载与排队中的任务都停下（已完成/失败的不动）。
+  Future<void> pauseAll() async {
+    await ensureLoaded();
+    var changed = false;
+    for (final task in _tasks) {
+      if (task.status == DownloadStatus.downloading ||
+          task.status == DownloadStatus.queued) {
+        task.status = DownloadStatus.paused;
+        task.error = null;
+        task.pausedByNetwork = false;
+        _clients.remove(task.id)?.close(force: true);
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    notifyListeners();
+    _scheduleSave();
+  }
+
+  /// 全部继续：把所有暂停/失败的任务重新排队（按并发上限调度）。
+  Future<void> resumeAll() async {
+    await ensureLoaded();
+    var changed = false;
+    for (final task in _tasks) {
+      if (task.status == DownloadStatus.paused ||
+          task.status == DownloadStatus.failed) {
+        task.status = DownloadStatus.queued;
+        task.error = null;
+        task.pausedByNetwork = false;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    notifyListeners();
+    _scheduleSave();
+    _kick();
+  }
+
   Future<void> remove(String id) async {
     final task = taskById(id);
     if (task == null) return;

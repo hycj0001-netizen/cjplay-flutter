@@ -24,6 +24,14 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
   ({int files, int bytes}) _stats = (files: 0, bytes: 0);
   bool _statsLoading = true;
 
+  /// 「全部暂停 / 全部继续」这种批量小按钮的统一尺寸：比主按钮小一圈，
+  /// 允许在窄屏换行，不撑高工具栏。
+  static final ButtonStyle _batchStyle = TextButton.styleFrom(
+    padding: const EdgeInsets.symmetric(horizontal: 6),
+    minimumSize: const Size(0, 32),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+  );
+
   @override
   void initState() {
     super.initState();
@@ -245,6 +253,40 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
                 ],
               ),
               const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  TextButton.icon(
+                    key: const ValueKey('arcane-cache-pause-all'),
+                    onPressed: tasks.any(
+                      (task) =>
+                          task.status == DownloadStatus.downloading ||
+                          task.status == DownloadStatus.queued,
+                    )
+                        ? () => unawaited(_manager.pauseAll())
+                        : null,
+                    icon: const Icon(Icons.pause_circle_outline, size: 17),
+                    label: const Text('全部暂停'),
+                    style: _batchStyle,
+                  ),
+                  TextButton.icon(
+                    key: const ValueKey('arcane-cache-resume-all'),
+                    onPressed: tasks.any(
+                      (task) =>
+                          task.status == DownloadStatus.paused ||
+                          task.status == DownloadStatus.failed,
+                    )
+                        ? () => unawaited(_manager.resumeAll())
+                        : null,
+                    icon: const Icon(Icons.play_circle_outline, size: 17),
+                    label: const Text('全部继续'),
+                    style: _batchStyle,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
               if (tasks.isEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 96),
