@@ -348,4 +348,31 @@ void main() {
     expect(tester.widget<TextButton>(resumeAll).onPressed, isNull);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('缓存页筛选：按状态过滤任务，全部可回退', (tester) async {
+    await pumpPageAwaitingStats(tester);
+    // key 保持稳定（不带计数），计数在可见文字里。
+    expect(find.byKey(const ValueKey('arcane-cache-filter-全部')), findsOneWidget);
+    expect(find.byKey(const ValueKey('arcane-cache-filter-下载中')), findsOneWidget);
+    expect(find.byKey(const ValueKey('arcane-cache-filter-已完成')), findsOneWidget);
+    expect(find.byKey(const ValueKey('arcane-cache-filter-失败')), findsOneWidget);
+    expect(find.text('全部 0'), findsOneWidget);
+    // 没有任务时点「失败」筛选：空态要说明是这个状态下没有，不是没缓存。
+    await tester.tap(find.byKey(const ValueKey('arcane-cache-filter-失败')));
+    await tester.pumpAndSettle();
+    expect(find.text('这个状态下没有任务'), findsOneWidget);
+    // 空态说明在标题下方 8px，可能刚好落在视口之外；ListView 是懒构建的，
+    // 先滚进去再断言。
+    await tester.scrollUntilVisible(
+      find.textContaining('切换上面的'),
+      100,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('切换上面的'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('arcane-cache-filter-全部')));
+    await tester.pumpAndSettle();
+    expect(find.text('还没有缓存的剧集'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

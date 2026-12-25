@@ -24,6 +24,9 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
   ({int files, int bytes}) _stats = (files: 0, bytes: 0);
   bool _statsLoading = true;
 
+  /// 任务列表筛选：null = 全部；否则只看该状态。
+  DownloadStatus? _filter;
+
   /// 「全部暂停 / 全部继续」这种批量小按钮的统一尺寸：比主按钮小一圈，
   /// 允许在窄屏换行，不撑高工具栏。
   static final ButtonStyle _batchStyle = TextButton.styleFrom(
@@ -96,8 +99,27 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
     final dark = LcbColors.isDark;
     final ink = dark ? const Color(0xFFF1F5FB) : const Color(0xFF1F2937);
     final quiet = dark ? const Color(0xFF9AA7BA) : const Color(0xFF7C8798);
-    final tasks = [..._manager.tasks]
+    final allTasks = [..._manager.tasks]
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final tasks = _filter == null
+        ? allTasks
+        : [
+            for (final task in allTasks)
+              if (task.status == _filter) task,
+          ];
+    final activeCount = allTasks
+        .where(
+          (task) =>
+              task.status == DownloadStatus.downloading ||
+              task.status == DownloadStatus.queued,
+        )
+        .length;
+    final doneCount = allTasks
+        .where((task) => task.status == DownloadStatus.completed)
+        .length;
+    final failedCount = allTasks
+        .where((task) => task.status == DownloadStatus.failed)
+        .length;
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -216,7 +238,7 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
                     ),
                   TextButton.icon(
                     key: const ValueKey('arcane-cache-clear-completed'),
-                    onPressed: tasks.any(
+                    onPressed: allTasks.any(
                       (task) => task.status == DownloadStatus.completed,
                     )
                         ? () => unawaited(_manager.clearCompleted())
@@ -254,13 +276,65 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
               ),
               const SizedBox(height: 8),
               Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  for (final entry in <(String, DownloadStatus?, int)>[
+                    ('全部', null, allTasks.length),
+                    ('下载中', DownloadStatus.downloading, activeCount),
+                    ('已完成', DownloadStatus.completed, doneCount),
+                    ('失败', DownloadStatus.failed, failedCount),
+                  ])
+                    InkWell(
+                      key: ValueKey('arcane-cache-filter-${entry.$1}'),
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => setState(() => _filter = entry.$2),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _filter == entry.$2
+                              ? (dark
+                                    ? const Color(0x33FFFFFF)
+                                    : const Color(0xFFE4EAF3))
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: _filter == entry.$2
+                                ? (dark
+                                      ? const Color(0x66FFFFFF)
+                                      : const Color(0xFF3E5F8C))
+                                : (dark
+                                      ? const Color(0x22FFFFFF)
+                                      : const Color(0xFFDCE4EF)),
+                          ),
+                        ),
+                        child: Text(
+                          '${entry.$1} ${entry.$3}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: _filter == entry.$2
+                                ? FontWeight.w700
+                                : FontWeight.w400,
+                            color: ink,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Wrap(
                 spacing: 6,
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   TextButton.icon(
                     key: const ValueKey('arcane-cache-pause-all'),
-                    onPressed: tasks.any(
+                    onPressed: allTasks.any(
                       (task) =>
                           task.status == DownloadStatus.downloading ||
                           task.status == DownloadStatus.queued,
@@ -273,7 +347,7 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
                   ),
                   TextButton.icon(
                     key: const ValueKey('arcane-cache-resume-all'),
-                    onPressed: tasks.any(
+                    onPressed: allTasks.any(
                       (task) =>
                           task.status == DownloadStatus.paused ||
                           task.status == DownloadStatus.failed,
@@ -309,7 +383,7 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
                       ),
                       const SizedBox(height: 22),
                       Text(
-                        '还没有缓存的剧集',
+                        _filter == null ? '还没有缓存的剧集' : '这个状态下没有任务',
                         key: const ValueKey('arcane-cache-empty-title'),
                         style: TextStyle(
                           fontSize: 18,
@@ -319,7 +393,9 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        '在详情页选择剧集并点下载，缓存完成后可离线观看',
+                        _filter == null
+                            ? '在详情页选择剧集并点下载，缓存完成后可离线观看'
+                            : '切换上面的“全部”可以看其它缓存任务',
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 13.5, color: quiet),
                       ),
