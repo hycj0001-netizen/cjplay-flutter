@@ -375,4 +375,46 @@ void main() {
     expect(find.text('还没有缓存的剧集'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('缓存页区分「等待重试」与普通排队：文案带次数', (tester) async {
+    // 预置两个任务：一个普通排队，一个已重试 2 次在等退避。
+    final plain = DownloadTask(
+      id: 'q-plain',
+      title: '普通排队片',
+      episode: '正片',
+      url: 'http://127.0.0.1:1/a.mp4',
+      filePath: '${tempDir.path}/a.mp4',
+      status: DownloadStatus.queued,
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    final waiting = DownloadTask(
+      id: 'q-retry',
+      title: '等待重试片',
+      episode: '正片',
+      url: 'http://127.0.0.1:1/b.mp4',
+      filePath: '${tempDir.path}/b.mp4',
+      status: DownloadStatus.queued,
+      retryCount: 2,
+      error: '下载失败：HTTP 502（4 秒后自动重试 2/3）',
+      createdAt: DateTime.now().millisecondsSinceEpoch + 1,
+    );
+    // 只放进内存，不要让调度器真的去连接 127.0.0.1:1。
+    await tester.runAsync(() async {
+      await manager.resetForTests(
+        directory: tempDir,
+        tasks: [plain, waiting],
+      );
+      await manager.pauseAll();
+    });
+    // pauseAll 会把 queued 改成 paused，这里按测试目标恢复成需要的状态。
+    plain.status = DownloadStatus.queued;
+    waiting.status = DownloadStatus.queued;
+    waiting.retryCount = 2;
+
+    await pumpPageAwaitingStats(tester);
+
+    expect(find.text('排队中'), findsOneWidget);
+    expect(find.text('等待重试 2/3'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

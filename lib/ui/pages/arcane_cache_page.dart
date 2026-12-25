@@ -431,8 +431,14 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
     Color ink,
     Color quiet,
   ) {
+    // 自动重试期间任务仍是 queued，但状态是「等退避」而不是普通排队：
+    // 两者对用户意义不同，文案必须分开，否则会被当成卡住。
+    final waitingRetry =
+        task.status == DownloadStatus.queued && task.retryCount > 0;
     final statusText = switch (task.status) {
-      DownloadStatus.queued => '排队中',
+      DownloadStatus.queued => waitingRetry
+          ? '等待重试 ${task.retryCount}/${DownloadManager.maxAutoRetries}'
+          : '排队中',
       DownloadStatus.downloading => '下载中',
       DownloadStatus.paused => '已暂停',
       DownloadStatus.completed => '已完成',
@@ -526,13 +532,17 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
-                  color: task.status == DownloadStatus.failed
-                      ? const Color(0xFFD9534F)
-                      : (task.status == DownloadStatus.completed
-                            ? (dark
-                                  ? const Color(0xFF8FC7A2)
-                                  : const Color(0xFF3C7A4F))
-                            : quiet),
+                  color: waitingRetry
+                      ? (dark
+                            ? const Color(0xFFE8C27A)
+                            : const Color(0xFF9A6B12))
+                      : (task.status == DownloadStatus.failed
+                            ? const Color(0xFFD9534F)
+                            : (task.status == DownloadStatus.completed
+                                  ? (dark
+                                        ? const Color(0xFF8FC7A2)
+                                        : const Color(0xFF3C7A4F))
+                                  : quiet)),
                 ),
               ),
               if (progress != null && task.status == DownloadStatus.downloading)

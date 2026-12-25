@@ -552,7 +552,9 @@ class DownloadManager extends ChangeNotifier {
   }
 
   /// 自动重试上限。3 次足够扛过常见抖动，又不至于把坏链一直挂着烧流量。
-  static const _maxAutoRetries = 3;
+  /// 公开给 UI 用：缓存页的「等待重试 k/N」要和这里同一个数，不能各写一份。
+  static const maxAutoRetries = 3;
+  static const _maxAutoRetries = maxAutoRetries;
 
   /// 每个任务的重试定时器；暂停/删除/销毁时都要取消，否则会把已停的
   /// 任务又拉起来。
