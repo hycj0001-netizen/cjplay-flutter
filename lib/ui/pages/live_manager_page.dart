@@ -8,6 +8,7 @@ import '../../core/nav.dart';
 import '../../core/store_scope.dart';
 import '../../core/theme.dart';
 import '../../models/models.dart';
+import '../../services/config_fetcher.dart' show fetchPlainText;
 import '../../services/live_catalogue.dart';
 import '../../services/store.dart';
 
@@ -76,6 +77,35 @@ class LiveChannelBrowserState extends State<LiveChannelBrowser> {
     }
   }
 
+  /// 直播列表的本地快照：网络断了、或列表地址临时失效时，仍能显示上次
+  /// 抓到的真实频道，并明确标注这是快照（不冒充实时）。
+  static String _snapshotTextKey(String id) => 'flutter.arcaneLiveSnap.$id';
+  static String _snapshotAtKey(String id) => 'flutter.arcaneLiveSnapAt.$id';
+
+  Future<({String text, int savedAt})?> _readSnapshot(String id) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final text = prefs.getString(_snapshotTextKey(id));
+      if (text == null || text.trim().isEmpty) return null;
+      return (text: text, savedAt: prefs.getInt(_snapshotAtKey(id)) ?? 0);
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<void> _writeSnapshot(String id, String text) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_snapshotTextKey(id), text);
+      await prefs.setInt(
+        _snapshotAtKey(id),
+        DateTime.now().millisecondsSinceEpoch,
+      );
+    } on Object {
+      // 存不下不影响本次显示。
+    }
+  }
+
   Future<void> _load(AppStore store, SourceInfo source) async {
     final existing = _states[source.id];
     if (existing != null && existing.loading) return;
@@ -84,9 +114,38 @@ class LiveChannelBrowserState extends State<LiveChannelBrowser> {
     });
     // 不传 fetch 时用 LiveCatalogue 自己的真实拉取（plain text）；
     // liveTextStub 只是 store 里的测试缝，页面不该碰。
-    final result = await LiveCatalogue(
-      fetch: LiveChannelBrowser.fetchOverride,
+    final baseFetch = LiveChannelBrowser.fetchOverride;
+    var result = await LiveCatalogue(
+      fetch: (url) async {
+        final fetched = baseFetch != null
+            ? await baseFetch(url)
+            : await fetchPlainText(url);
+        // 只在真拿到内容时更新快照，失败不覆盖上次的好数据。
+        final text = fetched.text;
+        if (text != null && text.trim().isNotEmpty) {
+          await _writeSnapshot(source.id, text);
+        }
+        return fetched;
+      },
     ).load(source);
+
+    var stale = false;
+    var snapshotAt = 0;
+    if (result.error != null) {
+      // 网络失败：退回本地快照，并把「这是什么时候的列表」写清楚。
+      final snapshot = await _readSnapshot(source.id);
+      if (snapshot != null) {
+        final fallback = await LiveCatalogue(
+          fetch: (url) async =>
+              (text: snapshot.text, latencyMs: 0, error: null),
+        ).load(source);
+        if (fallback.sections.isNotEmpty) {
+          result = fallback;
+          stale = true;
+          snapshotAt = snapshot.savedAt;
+        }
+      }
+    }
     if (!mounted) return;
     setState(() {
       _states[source.id] = _LiveState(
@@ -100,7 +159,9 @@ class LiveChannelBrowserState extends State<LiveChannelBrowser> {
           for (final section in result.sections)
             for (final item in section.items) item.id: section.title,
         },
-        error: result.error,
+        error: stale ? null : result.error,
+        stale: stale,
+        snapshotAt: snapshotAt,
       );
     });
   }
@@ -361,6 +422,21 @@ class LiveChannelBrowserState extends State<LiveChannelBrowser> {
           trailing: _countLabel(state.channels.length, channels.length),
           onReload: () => unawaited(_load(store, source)),
         ),
+        // 快照兜底要说清楚：这是上次抓到的列表，不是当前网络结果。
+        if (state.stale)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              state.snapshotAt > 0
+                  ? '网络没读到，正在用 ${_formatSnapTime(state.snapshotAt)} 的本地快照'
+                  : '网络没读到，正在用本地快照',
+              key: ValueKey('live-manager-stale-${source.id}'),
+              style: TextStyle(
+                fontSize: 12,
+                color: LcbColors.sysOrange,
+              ),
+            ),
+          ),
         Wrap(
           spacing: 8,
           runSpacing: 8,
@@ -398,6 +474,19 @@ class LiveChannelBrowserState extends State<LiveChannelBrowser> {
   /// 卡住；超出的部分用搜索/分组收窄，并在下方如实写出剩余数量。
   static const _maxRenderedChannels = 120;
 
+  /// 快照时间写成「今天 HH:mm」/「MM-DD HH:mm」，跨年才带年份。
+  static String _formatSnapTime(int millis) {
+    final at = DateTime.fromMillisecondsSinceEpoch(millis);
+    final now = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    final hm = '${two(at.hour)}:${two(at.minute)}';
+    if (at.year == now.year && at.month == now.month && at.day == now.day) {
+      return '今天 $hm';
+    }
+    if (at.year == now.year) return '${two(at.month)}-${two(at.day)} $hm';
+    return '${at.year}-${two(at.month)}-${two(at.day)} $hm';
+  }
+
   /// 标题右侧计数。
   ///
   /// 三种情况分开写，避免「说的数字」和「画出来的」不一致：
@@ -418,6 +507,8 @@ class _LiveState {
     required this.channels,
     this.error,
     this.groups = const {},
+    this.stale = false,
+    this.snapshotAt = 0,
   });
 
   final bool loading;
@@ -428,6 +519,12 @@ class _LiveState {
   final Map<String, String> groups;
 
   final String? error;
+
+  /// 这份列表来自本地快照（网络失败时的兜底），不是刚抓到的。
+  final bool stale;
+
+  /// 快照的保存时间（毫秒）；非快照时为 0。
+  final int snapshotAt;
 }
 
 class _LiveHeaderRow extends StatelessWidget {

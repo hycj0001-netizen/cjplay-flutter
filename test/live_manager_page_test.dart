@@ -374,4 +374,51 @@ void main() {
     expect(find.textContaining('还有 30 个频道未显示'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('直播列表快照：抓取失败时退回上次的本地快照并明确标注', (tester) async {
+    await _pumpBrowser(tester);
+    // 第一次抓取成功：频道正常显示，快照已落盘。
+    expect(
+      find.byKey(const ValueKey('live-manager-channel-CCTV1')),
+      findsOneWidget,
+    );
+    await tester.runAsync(
+      () async => Future<void>.delayed(const Duration(milliseconds: 80)),
+    );
+    final prefs = await SharedPreferences.getInstance();
+    expect(
+      prefs.getString('flutter.arcaneLiveSnap.live-src'),
+      isNotNull,
+      reason: '抓取成功应把列表存成本地快照',
+    );
+    expect(
+      find.byKey(const ValueKey('live-manager-stale-live-src')),
+      findsNothing,
+      reason: '刚抓到的不该标成快照',
+    );
+
+    // 网络断了：再读一次应退回快照，并写明在用本地快照。
+    LiveChannelBrowser.fetchOverride =
+        (url) async => (text: null, latencyMs: 1, error: '连接超时');
+    await tester.tap(
+      find.byKey(const ValueKey('live-manager-reload-测试直播列表')),
+    );
+    await tester.runAsync(
+      () async => Future<void>.delayed(const Duration(milliseconds: 120)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('live-manager-stale-live-src')),
+      findsOneWidget,
+      reason: '用快照时要标注出来',
+    );
+    expect(find.textContaining('本地快照'), findsWidgets);
+    // 快照里的频道仍然可用，不是空列表。
+    expect(
+      find.byKey(const ValueKey('live-manager-channel-CCTV1')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
 }
