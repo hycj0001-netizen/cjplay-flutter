@@ -1,4 +1,4 @@
-﻿import 'dart:async' show Timer, unawaited;
+import 'dart:async' show Timer, unawaited;
 import 'dart:io' show Directory, Platform, Process;
 
 import 'package:file_selector/file_selector.dart'
@@ -827,12 +827,13 @@ class _SettingsPageState extends State<SettingsPage> {
         _Group(
           rows: [
             _Row(
+              key: const ValueKey('settings-account-row'),
               icon: CupertinoIcons.person_crop_circle_fill,
               color: LcbColors.sysBlueDark,
               title: '账号管理',
               subtitle: 'TMDB、服务代理、Trakt、Bangumi、豆瓣',
-              value:
-                  store.settings.tmdbApiKey.isEmpty ? 'TMDB 未设置' : 'TMDB 已设置',
+              // 右侧写真实状态：配置了 TMDB、登录了几个追更平台，一眼能看出。
+              value: _accountStatusLabel(store),
               onTap: () => _open('账号管理'),
             ),
             _Row(
@@ -1913,6 +1914,20 @@ padding: const EdgeInsets.symmetric(horizontal: 4),
         apiKey: store.settings.aiApiKey,
         targetLang: store.settings.aiTargetLang,
       ).ready;
+
+  /// 「账号管理」行右侧的真实状态：TMDB 是否配置、登录了几个追更平台。
+  /// 都没有时如实写“都未配置”，不摆一个看起来像已配置的值。
+  String _accountStatusLabel(AppStore store) {
+    final hasTmdb = store.settings.tmdbApiKey.trim().isNotEmpty;
+    final loggedIn = store.followAccounts
+        .where((account) => account.isLoggedIn)
+        .length;
+    if (!hasTmdb && loggedIn == 0) return '都未配置';
+    final parts = <String>[];
+    if (hasTmdb) parts.add('TMDB');
+    if (loggedIn > 0) parts.add('$loggedIn 个已登录');
+    return parts.join(' · ');
+  }
 
   String _cacheSizeLabel(int bytes) {
     if (bytes <= 0) return '0 KB';
@@ -5564,23 +5579,33 @@ class _RowState extends State<_Row> with SingleTickerProviderStateMixin {
               ] else if (widget.valueListenable != null &&
                   widget.valueResolver != null) ...[
                 const SizedBox(width: 12),
-                ValueListenableBuilder(
-                  valueListenable: widget.valueListenable!,
-                  builder: (context, _, __) => LText(
-                    widget.valueResolver!(),
-                    style: TextStyle(
-                      fontSize: compact ? 12.5 : 14.5,
-                      color: LcbColors.settingsQuiet,
+                // 右侧文案必须能收窄：长状态串（如「TMDB 已设置 · 2 个平台
+                // 已登录」）在窄屏会把左侧标题挤成一条竖线并溢出。
+                Flexible(
+                  child: ValueListenableBuilder(
+                    valueListenable: widget.valueListenable!,
+                    builder: (context, _, __) => LText(
+                      widget.valueResolver!(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: compact ? 12.5 : 14.5,
+                        color: LcbColors.settingsQuiet,
+                      ),
                     ),
                   ),
                 ),
               ] else if (widget.value != null) ...[
                 const SizedBox(width: 12),
-                LText(
-                  widget.value!,
-                  style: TextStyle(
-                    fontSize: compact ? 12.5 : 14.5,
-                    color: LcbColors.settingsQuiet,
+                Flexible(
+                  child: LText(
+                    widget.value!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: compact ? 12.5 : 14.5,
+                      color: LcbColors.settingsQuiet,
+                    ),
                   ),
                 ),
               ],
