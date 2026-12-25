@@ -411,6 +411,20 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
     );
   }
 
+  /// 剩余时间写成中文：不足 1 分写秒，不足 1 小时写分秒，再长写时分。
+  static String _formatEta(int seconds) {
+    if (seconds <= 0) return '即将完成';
+    if (seconds < 60) return '$seconds 秒';
+    if (seconds < 3600) {
+      final m = seconds ~/ 60;
+      final s = seconds % 60;
+      return s == 0 ? '$m 分' : '$m 分 $s 秒';
+    }
+    final h = seconds ~/ 3600;
+    final m = (seconds % 3600) ~/ 60;
+    return m == 0 ? '$h 小时' : '$h 小时 $m 分';
+  }
+
   Widget _buildTask(
     DownloadTask task,
     bool dark,
@@ -432,6 +446,20 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
               : (task.receivedBytes > 0
                     ? _formatBytes(task.receivedBytes)
                     : ''));
+    // 速度与剩余时间都来自管理器的实测样本，样本不够时这两段不显示，
+    // 不用估算值糊弄。
+    final speed = task.status == DownloadStatus.downloading
+        ? _manager.speedOf(task.id)
+        : null;
+    final eta = task.status == DownloadStatus.downloading
+        ? _manager.etaSecondsOf(task.id)
+        : null;
+    final speedLabel = speed == null
+        ? ''
+        : (task.isHls
+              ? '$speed 段/秒'
+              : '${_formatBytes(speed)}/s');
+    final etaLabel = eta == null ? '' : _formatEta(eta);
     final canResume =
         task.status == DownloadStatus.paused ||
         task.status == DownloadStatus.failed;
@@ -540,6 +568,29 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
               ),
             ),
           ),
+          if (speedLabel.isNotEmpty || etaLabel.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Row(
+              key: ValueKey('arcane-cache-speed-${task.id}'),
+              children: [
+                if (speedLabel.isNotEmpty)
+                  Text(
+                    speedLabel,
+                    style: TextStyle(fontSize: 11.5, color: quiet),
+                  ),
+                if (speedLabel.isNotEmpty && etaLabel.isNotEmpty)
+                  Text(
+                    ' · ',
+                    style: TextStyle(fontSize: 11.5, color: quiet),
+                  ),
+                if (etaLabel.isNotEmpty)
+                  Text(
+                    '剩余 $etaLabel',
+                    style: TextStyle(fontSize: 11.5, color: quiet),
+                  ),
+              ],
+            ),
+          ],
           if (error != null && error.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(

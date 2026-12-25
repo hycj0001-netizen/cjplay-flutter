@@ -160,6 +160,11 @@ class DownloadManager extends ChangeNotifier {
   int _counter = 0;
   int _lastNotifyMs = 0;
   Timer? _saveTimer;
+
+  /// 测速样本：任务 id → 最近几次 (时刻毫秒, 已下载字节)。只保留 4 秒窗口，
+  /// 用来算真实速度与剩余时间；不落盘，重启后重新采样。
+  final Map<String, List<({int ms, int bytes})>> _speedSamples = {};
+  static const _speedWindowMs = 4000;
   Timer? _wifiTimer;
   SharedPreferences? _prefs;
   bool? _lastWifiOk;
@@ -810,7 +815,78 @@ class DownloadManager extends ChangeNotifier {
     final now = DateTime.now().millisecondsSinceEpoch;
     if (!force && now - _lastNotifyMs < 180) return;
     _lastNotifyMs = now;
+    _recordSpeedSamples(now);
     notifyListeners();
+  }
+
+  /// 记录一次进度样本，并把窗口外的旧样本丢掉。
+  void _recordSpeedSamples(int now) {
+    for (final task in _tasks) {
+      if (task.status != DownloadStatus.downloading) {
+        _speedSamples.remove(task.id);
+        continue;
+      }
+      final done = task.isHls ? task.segmentsDone : task.receivedBytes;
+      final samples = _speedSamples.putIfAbsent(task.id, () => []);
+      samples.add((ms: now, bytes: done));
+      while (samples.length > 2 && now - samples.first.ms > _speedWindowMs) {
+        samples.removeAt(0);
+      }
+    }
+    // 任务已被删除的样本也清掉，避免 map 无限长大。
+    final live = {for (final task in _tasks) task.id};
+    _speedSamples.removeWhere((id, _) => !live.contains(id));
+  }
+
+  /// 任务的实测速度（字节/秒）。HLS 按分片数记，速度单位是分片/秒，
+  /// 调用方据 [isHls] 决定怎么显示；样本不足两笔时返回 null。
+  int? speedOf(String id) {
+    final samples = _speedSamples[id];
+    if (samples == null || samples.length < 2) return null;
+    final first = samples.first;
+    final last = samples.last;
+    final elapsedMs = last.ms - first.ms;
+    if (elapsedMs < 300) return null;
+    final delta = last.bytes - first.bytes;
+    if (delta <= 0) return 0;
+    return ((delta * 1000) / elapsedMs).round();
+  }
+
+  /// 剩余时间（秒）：直链按字节、HLS 按分片。总长未知或速度为 0 时返回 null。
+  int? etaSecondsOf(String id) {
+    final task = taskById(id);
+    if (task == null || task.status != DownloadStatus.downloading) return null;
+    final speed = speedOf(id);
+    if (speed == null || speed <= 0) return null;
+    if (task.isHls) {
+      if (task.segmentsTotal <= 0) return null;
+      final left = task.segmentsTotal - task.segmentsDone;
+      if (left <= 0) return 0;
+      return (left / speed).ceil();
+    }
+    if (task.totalBytes <= 0) return null;
+    final left = task.totalBytes - task.receivedBytes;
+    if (left <= 0) return 0;
+    return (left / speed).ceil();
+  }
+
+  /// 测试缝：直接喂一笔速度样本，避免测试里去凑真实网络时序。
+  /// [ms] 传了就用它当采样时刻，两次连续调用才有可算的时间差。
+  @visibleForTesting
+  void debugRecordSpeedSampleForTests(String id, int doneBytes, {int? ms}) {
+    final task = taskById(id);
+    if (task == null) return;
+    if (task.status != DownloadStatus.downloading) {
+      // 与生产路径一致：非下载中的任务不留样本。
+      _speedSamples.remove(id);
+      return;
+    }
+    final now = ms ?? DateTime.now().millisecondsSinceEpoch;
+    final samples = _speedSamples.putIfAbsent(id, () => []);
+    samples.add((ms: now, bytes: doneBytes));
+    while (samples.length > 2 && now - samples.first.ms > _speedWindowMs) {
+      samples.removeAt(0);
+    }
   }
 
   void _scheduleSave() {
@@ -870,6 +946,7 @@ class DownloadManager extends ChangeNotifier {
     _removed = false;
     _activeIds.clear();
     _concurrency = 1;
+    _speedSamples.clear();
     _loaded = true;
     _loading = null;
     _prefs = null;

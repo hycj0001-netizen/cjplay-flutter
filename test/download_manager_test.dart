@@ -661,4 +661,76 @@ void main() {
     }
     await manager.setOnlyWifi(false);
   });
+
+  test('测速：样本不足两笔时不给速度，够了给真实字节速率与剩余时间', () async {
+    final task = DownloadTask(
+      id: 'speed-1',
+      title: '测速',
+      episode: '正片',
+      url: 'http://127.0.0.1:1/s.mp4',
+      filePath: '/tmp/s.mp4',
+      status: DownloadStatus.downloading,
+      totalBytes: 100000,
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await manager.resetForTests(tasks: [task]);
+    // 一笔样本算不出速度，也不给剩余时间。
+    expect(manager.speedOf('speed-1'), isNull);
+    expect(manager.etaSecondsOf('speed-1'), isNull);
+
+    // 0.0s 走了 50000 字节，1.0s 走了 100000 字节 → 50000 字节/秒。
+    // 剩余量按任务字段算：100000 - 50000 = 50000 → 1 秒。
+    task.receivedBytes = 50000;
+    manager.debugRecordSpeedSampleForTests('speed-1', 50000, ms: 1000000);
+    manager.debugRecordSpeedSampleForTests('speed-1', 100000, ms: 1001000);
+    expect(manager.speedOf('speed-1'), 50000);
+    expect(manager.etaSecondsOf('speed-1'), 1);
+
+    // 已经下满 → 剩余 0 秒。
+    task.receivedBytes = 100000;
+    manager.debugRecordSpeedSampleForTests('speed-1', 100000, ms: 1002000);
+    expect(manager.etaSecondsOf('speed-1'), 0);
+  });
+
+  test('测速：非下载中的任务不报速度与剩余时间', () async {
+    final task = DownloadTask(
+      id: 'speed-2',
+      title: '暂停中',
+      episode: '正片',
+      url: 'http://127.0.0.1:1/p.mp4',
+      filePath: '/tmp/p.mp4',
+      status: DownloadStatus.paused,
+      totalBytes: 500,
+      receivedBytes: 100,
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await manager.resetForTests(tasks: [task]);
+    manager.debugRecordSpeedSampleForTests('speed-2', 100, ms: 2000000);
+    manager.debugRecordSpeedSampleForTests('speed-2', 200, ms: 2001000);
+    expect(manager.speedOf('speed-2'), isNull);
+    expect(manager.etaSecondsOf('speed-2'), isNull);
+  });
+
+  test('测速：HLS 按分片计数，剩余时间按分片速率算', () async {
+    final task = DownloadTask(
+      id: 'speed-hls',
+      title: 'HLS',
+      episode: '正片',
+      url: 'http://127.0.0.1:1/x.m3u8',
+      filePath: '/tmp/x.ts',
+      status: DownloadStatus.downloading,
+      isHls: true,
+      segmentsTotal: 10,
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await manager.resetForTests(tasks: [task]);
+    // 分片数要同步到任务上，剩余量按 segmentsDone/segmentsTotal 算。
+    task.segmentsDone = 2;
+    manager.debugRecordSpeedSampleForTests('speed-hls', 2, ms: 3000000);
+    task.segmentsDone = 4;
+    manager.debugRecordSpeedSampleForTests('speed-hls', 4, ms: 3001000);
+    // 2 段/秒，还剩 6 段 → 3 秒。
+    expect(manager.speedOf('speed-hls'), 2);
+    expect(manager.etaSecondsOf('speed-hls'), 3);
+  });
 }
