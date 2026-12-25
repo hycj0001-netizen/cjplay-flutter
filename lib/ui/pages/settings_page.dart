@@ -83,6 +83,7 @@ import '../widgets/user_agreement_content.dart' show UserAgreementContent;
 import '../widgets/confirm_dialog.dart' show showLcbConfirmDialog;
 import '../../services/player/shortcut_binding.dart' show ShortcutBinding;
 import 'settings_search_view.dart' show SettingsSearchView, SettingsSearchEntry;
+import 'live_manager_page.dart' show LiveChannelBrowser;
 import '../custom/page_editor.dart'
     show PageEditorContent, PageEditorController;
 import '../custom/widgets_settings_page.dart';
@@ -979,6 +980,11 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
           ],
         ),
+      if (lives.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        // 真实频道列表：按源分组、可搜索、点一下直接起播。没有频道时如实说。
+        const LiveChannelBrowser(),
+      ],
       const SizedBox(height: 12),
       const _Note(
         '直播源的新增、检测与编辑在资源页进行；点右上角 ＋ 可直接添加直播频道链接。',

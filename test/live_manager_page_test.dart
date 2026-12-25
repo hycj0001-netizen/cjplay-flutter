@@ -1,0 +1,192 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:lai_cui_ba/core/nav.dart';
+import 'package:lai_cui_ba/core/store_scope.dart';
+import 'package:lai_cui_ba/models/models.dart';
+import 'package:lai_cui_ba/services/store.dart';
+import 'package:lai_cui_ba/services/live_catalogue.dart' show LiveTextFetcher;
+import 'package:lai_cui_ba/ui/pages/live_manager_page.dart';
+
+const _m3u = '''
+#EXTM3U
+#EXTINF:-1 group-title="央视",CCTV1
+http://example.test/cctv1.m3u8
+#EXTINF:-1 group-title="央视",CCTV2
+http://example.test/cctv2.m3u8
+#EXTINF:-1 group-title="卫视",湖南卫视
+http://example.test/hunan.m3u8
+#EXTINF:-1 group-title="卫视",浙江卫视
+http://example.test/zhejiang.m3u8
+#EXTINF:-1 group-title="卫视",浙江卫视
+http://example.test/zhejiang-alt.m3u8
+''';
+
+Future<AppStore> _storeWithLive() async {
+  SharedPreferences.setMockInitialValues({});
+  final store = await AppStore.load();
+  await store.addSource(
+    const SourceInfo(
+      id: 'live-src',
+      type: 'live',
+      name: '测试直播列表',
+      url: 'https://example.test/live.m3u',
+      channelCount: 4,
+    ),
+  );
+  return store;
+}
+
+Future<void> _pumpBrowser(
+  WidgetTester tester, {
+  LiveTextFetcher? fetch,
+}) async {
+  LiveChannelBrowser.fetchOverride =
+      fetch ??
+      (url) async => (
+        text: _m3u,
+        latencyMs: 1,
+        error: null,
+      );
+  addTearDown(() => LiveChannelBrowser.fetchOverride = null);
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  final store = await _storeWithLive();
+  await tester.pumpWidget(
+    StoreScope(
+      store: store,
+      child: const MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: LiveChannelBrowser()),
+        ),
+      ),
+    ),
+  );
+  // 解析是异步的：先在真实异步里等它落地，再泵一帧把结果画出来。
+  await tester.runAsync(
+    () async => Future<void>.delayed(const Duration(milliseconds: 50)),
+  );
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('直播管理列出真实频道：按源分组、含多线路频道', (tester) async {
+    await _pumpBrowser(tester);
+    expect(find.text('频道'), findsOneWidget);
+    expect(find.text('测试直播列表'), findsOneWidget);
+    expect(find.text('4 个频道'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('live-manager-channel-CCTV1')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('live-manager-channel-湖南卫视')),
+      findsOneWidget,
+    );
+    // 同名频道两条流合成一张卡，标「2 线路」。
+    expect(find.text('2 线路'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('搜索频道名过滤，清空后恢复全部', (tester) async {
+    await _pumpBrowser(tester);
+    final field = find.byKey(const ValueKey('live-manager-search'));
+    await tester.enterText(field, '湖南');
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('live-manager-channel-湖南卫视')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('live-manager-channel-CCTV1')),
+      findsNothing,
+    );
+    expect(find.text('1 个频道'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('live-manager-search-clear')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('live-manager-channel-CCTV1')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('点频道用播放作用域起播真实条目', (tester) async {
+    MediaItem? played;
+    LiveChannelBrowser.fetchOverride =
+        (url) async => (text: _m3u, latencyMs: 1, error: null);
+    addTearDown(() => LiveChannelBrowser.fetchOverride = null);
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final store = await _storeWithLive();
+    await tester.pumpWidget(
+      StoreScope(
+        store: store,
+        child: MaterialApp(
+          home: Scaffold(
+            body: LcbPlayScope(
+              play: (item, {int? episodeIndex}) => played = item,
+              child: const SingleChildScrollView(child: LiveChannelBrowser()),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.runAsync(
+      () async => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey('live-manager-channel-CCTV1')),
+    );
+    await tester.pumpAndSettle();
+    expect(played?.title, 'CCTV1');
+    expect(played?.live, isTrue);
+    expect(
+      played?.playLines.first.episodes.first.url,
+      'http://example.test/cctv1.m3u8',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('列表拉不到时如实显示错误，不编造频道', (tester) async {
+    await _pumpBrowser(
+      tester,
+      fetch: (url) async => (text: null, latencyMs: 1, error: '连接超时'),
+    );
+    expect(
+      find.byKey(const ValueKey('live-manager-error-live-src')),
+      findsOneWidget,
+    );
+    expect(find.text('连接超时'), findsOneWidget);
+    expect(find.text('读取失败'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('live-manager-channel-CCTV1')),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('没有直播源时不渲染频道区', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = await AppStore.load();
+    await tester.pumpWidget(
+      StoreScope(
+        store: store,
+        child: const MaterialApp(
+          home: Scaffold(body: LiveChannelBrowser()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('频道'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+}

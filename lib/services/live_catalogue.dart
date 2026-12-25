@@ -81,10 +81,13 @@ class LiveCatalogue {
       // Keep the whole group: its rail shows a sample, and 「查看全部」opens
       // this same list as a grid. Truncating here used to hide channels from
       // both, with no way to reach the rest.
-      sections.add(
+        sections.add(
         HomeSection(
           title: entry.key,
-          items: [for (final channel in entry.value) _itemOf(channel, source.name)],
+          items: [
+            for (final channel in entry.value)
+              liveChannelItem(channel, source.name),
+          ],
         ),
       );
     }
@@ -98,7 +101,14 @@ class LiveCatalogue {
     );
   }
 
-  MediaItem _itemOf(LiveChannel channel, String sourceName) {
+}
+
+/// 把一个直播频道变成播放页能直接消费的条目。
+///
+/// 首页直播分组和「设置 → 直播管理」的频道列表共用这一份构造：同一条频道
+/// 有多个流地址时是一张卡 + 「N 条线路」，集名与线路标签同源，播放页切线路
+/// 才不会显示成一串「直播」。
+MediaItem liveChannelItem(LiveChannel channel, String sourceName) {
     // 一条频道有 N 个流地址时，原版把它当一条频道、卡片副标题写「N 条线路」，
     // 详情页里可以逐条切换，而不是在首页铺 N 张同名卡。
     final lines = channel.urls.isEmpty ? [channel.url] : channel.urls;
@@ -131,7 +141,6 @@ class LiveCatalogue {
         ),
       ],
     );
-  }
 }
 
 /// Parses M3U `#EXTINF` rows and TXT `名称,地址` rows alike.

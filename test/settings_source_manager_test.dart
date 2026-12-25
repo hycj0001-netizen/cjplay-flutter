@@ -82,8 +82,11 @@ void main() {
     await tester.tap(find.text('直播管理'));
     await tester.pumpAndSettle();
     expect(find.text('直播源'), findsOneWidget);
-    expect(find.text('测试直播列表'), findsOneWidget);
+    // 直播源行 + 频道浏览区的分组标题都会写这个源名，两处都算正常。
+    expect(find.text('测试直播列表'), findsWidgets);
     expect(find.text('12 个频道 · 直播列表'), findsOneWidget);
+    // 频道浏览区在同一个子页里（真实频道解析走网络，测试只核对区域存在）。
+    expect(find.text('频道'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
