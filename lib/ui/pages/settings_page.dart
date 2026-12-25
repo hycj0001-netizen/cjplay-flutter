@@ -2116,6 +2116,15 @@ padding: const EdgeInsets.symmetric(horizontal: 4),
               value: DownloadManager.instance.onlyWifi ? '已开启' : '已关闭',
             ),
             _Row(
+              key: const ValueKey('settings-download-speed-limit'),
+              icon: CupertinoIcons.speedometer,
+              color: LcbColors.sysOrange,
+              title: '下载限速',
+              subtitle: '按块节流，对直链与 HLS 分片都生效',
+              value: _speedLimitLabel(DownloadManager.instance.speedLimitKbps),
+              onTap: () => _pickSpeedLimit(),
+            ),
+            _Row(
               icon: CupertinoIcons.link,
               color: LcbColors.sysGray,
               title: '复制播放地址',
@@ -2124,9 +2133,41 @@ padding: const EdgeInsets.symmetric(horizontal: 4),
           ],
         ),
         const _Note(
-          '线程数、限速、分片大小这类参数本版没有实现，所以这里不画假开关。',
+          '线程数与分片大小本版没有实现，所以这里不画假开关；限速是真实生效的。',
         ),
       ];
+
+  /// 限速档位：0 表示不限速，其余按 KB/s。档位是常用值，够用且好选。
+  static const _speedLimitOptions = <int>[0, 512, 1024, 2048, 4096, 8192];
+
+  static String _speedLimitLabel(int kbps) {
+    if (kbps <= 0) return '不限速';
+    if (kbps < 1024) return '$kbps KB/s';
+    final mb = kbps / 1024;
+    return mb == mb.roundToDouble()
+        ? '${mb.toInt()} MB/s'
+        : '${mb.toStringAsFixed(1)} MB/s';
+  }
+
+  Future<void> _pickSpeedLimit() async {
+    final manager = DownloadManager.instance;
+    final picked = await _choose<int>(
+      '下载限速',
+      [
+        for (final kbps in _speedLimitOptions)
+          (
+            value: kbps,
+            label: _speedLimitLabel(kbps),
+            hint: kbps == 0 ? '不限制下载速度' : null,
+          ),
+      ],
+      isCurrent: (v) => v == manager.speedLimitKbps,
+      footer: '限速按写入字节节流，改完对正在下载的任务立即生效。',
+    );
+    if (picked == null || picked == manager.speedLimitKbps) return;
+    await manager.setSpeedLimitKbps(picked);
+    if (mounted) setState(() {});
+  }
 
   /// 版本更新：原版在「关于」分组里放这一行，点进去检查 GitHub Releases。
   List<Widget> _updateRows(AppStore store) => [

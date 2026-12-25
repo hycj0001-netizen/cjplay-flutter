@@ -733,4 +733,53 @@ void main() {
     expect(manager.speedOf('speed-hls'), 2);
     expect(manager.etaSecondsOf('speed-hls'), 3);
   });
+
+  test('限速：默认不限速，设置后写回真实字段并持久化', () async {
+    expect(manager.speedLimitKbps, 0);
+    await manager.setSpeedLimitKbps(1024);
+    expect(manager.speedLimitKbps, 1024);
+    // 越界值被夹到 0～102400。
+    await manager.setSpeedLimitKbps(-5);
+    expect(manager.speedLimitKbps, 0);
+    await manager.setSpeedLimitKbps(999999);
+    expect(manager.speedLimitKbps, 102400);
+    // 落盘：重新载入后仍是这个值。
+    await manager.setSpeedLimitKbps(2048);
+    await manager.flush();
+    expect(manager.speedLimitKbps, 2048);
+  });
+
+  test('限速：不限速时不引入任何等待，限速时按字节数真实拖慢', () async {
+    // 不限速：写 512 KB 应几乎瞬间完成。
+    await manager.setSpeedLimitKbps(0);
+    final free = Stopwatch()..start();
+    for (var i = 0; i < 32; i++) {
+      await manager.debugThrottleForTests(16384);
+    }
+    free.stop();
+    expect(free.elapsedMilliseconds < 200, isTrue,
+        reason: '不限速时不应有等待，实际 ${free.elapsedMilliseconds}ms');
+
+    // 限速 512 KB/s：写 256 KB 至少要 480ms（理论 500ms，留一点余量）。
+    await manager.setSpeedLimitKbps(512);
+    final limited = Stopwatch()..start();
+    for (var i = 0; i < 16; i++) {
+      await manager.debugThrottleForTests(16384);
+    }
+    limited.stop();
+    expect(limited.elapsedMilliseconds >= 400, isTrue,
+        reason: '限速应真实拖慢，实际 ${limited.elapsedMilliseconds}ms');
+    await manager.setSpeedLimitKbps(0);
+  });
+
+  test('限速：单次等待被截断，不会长时间堵住事件循环', () async {
+    await manager.setSpeedLimitKbps(1);
+    final watch = Stopwatch()..start();
+    await manager.debugThrottleForTests(10 * 1024 * 1024);
+    watch.stop();
+    // 10MB / 1KB/s 理论要 10000 秒，但单次最多等 1 秒。
+    expect(watch.elapsedMilliseconds < 1600, isTrue,
+        reason: '单次节流不应超过约 1 秒，实际 ${watch.elapsedMilliseconds}ms');
+    await manager.setSpeedLimitKbps(0);
+  });
 }

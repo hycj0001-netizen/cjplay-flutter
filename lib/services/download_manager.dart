@@ -156,6 +156,8 @@ class DownloadManager extends ChangeNotifier {
   final Map<String, int> _activeGenerations = <String, int>{};
   int _generation = 0;
   int _concurrency = 1;
+  /// 限速（KB/s）。0 表示不限速。真实生效：下载循环按这个速率节流。
+  int _speedLimitKbps = 0;
   bool _removed = false;
   int _counter = 0;
   int _lastNotifyMs = 0;
@@ -172,6 +174,7 @@ class DownloadManager extends ChangeNotifier {
   List<DownloadTask> get tasks => List.unmodifiable(_tasks);
   bool get onlyWifi => _onlyWifi;
   int get concurrency => _concurrency;
+  int get speedLimitKbps => _speedLimitKbps;
   bool get loaded => _loaded;
 
   Directory get directory =>
@@ -201,6 +204,10 @@ class DownloadManager extends ChangeNotifier {
           final rawConcurrency = decoded['concurrency'];
           if (rawConcurrency is num) {
             _concurrency = rawConcurrency.toInt().clamp(1, 3);
+          }
+          final rawLimit = decoded['speedLimitKbps'];
+          if (rawLimit is num) {
+            _speedLimitKbps = rawLimit.toInt().clamp(0, 102400);
           }
           final rawTasks = decoded['tasks'];
           if (rawTasks is List) {
@@ -313,6 +320,19 @@ class DownloadManager extends ChangeNotifier {
     _concurrency = next;
     notifyListeners();
     _kick();
+    unawaited(flush());
+  }
+
+  /// 限速（KB/s），0 = 不限速。改完立刻对后续写入的字节生效。
+  Future<void> setSpeedLimitKbps(int value) async {
+    await ensureLoaded();
+    final next = value.clamp(0, 102400);
+    if (_speedLimitKbps == next) return;
+    _speedLimitKbps = next;
+    // 换档从新窗口起算，不继承上一档的累计量与计时。
+    _throttleWindowBytes = 0;
+    _throttleWindowStartMs = 0;
+    notifyListeners();
     unawaited(flush());
   }
 
@@ -664,6 +684,8 @@ class DownloadManager extends ChangeNotifier {
         }
         sink.add(chunk);
         task.receivedBytes += chunk.length;
+        // 限速真正生效：按这块字节数应占用的时间补齐等待。
+        await _throttle(chunk.length);
         _notifyThrottled();
       }
     } finally {
@@ -764,6 +786,7 @@ class DownloadManager extends ChangeNotifier {
         return;
       }
       await part.writeAsBytes(bytes, mode: FileMode.append, flush: true);
+      await _throttle(bytes.length);
       task.segmentsDone = i + 1;
       task.receivedBytes = task.segmentsDone;
       _notifyThrottled(force: true);
@@ -897,6 +920,38 @@ class DownloadManager extends ChangeNotifier {
     });
   }
 
+  /// 限速节流：按「累计字节应耗时」推进。
+  ///
+  /// 窗口内已写入 [bytes]，理论应耗时 `累计字节 / (限速×1024)` 毫秒；
+  /// 实际耗时不足就补等差额。等待本身计入实际耗时，所以下一次调用自然
+  /// 收敛，不需要再维护欠账字段。限速为 0 时直接返回，不引入任何等待。
+  /// 单次最多等 1 秒，避免长任务把事件循环堵死。
+  int _throttleWindowBytes = 0;
+  int _throttleWindowStartMs = 0;
+
+  Future<void> _throttle(int bytes) async {
+    if (_speedLimitKbps <= 0 || bytes <= 0) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    // 距上次写入超过 1 秒（任务空转、刚换档）就重开窗口：空闲那段不该被
+    // 当成攒下的带宽，否则限速会凭空放宽。
+    if (_throttleWindowStartMs == 0 || now - _throttleWindowStartMs > 1000) {
+      _throttleWindowBytes = 0;
+      _throttleWindowStartMs = now;
+    }
+    _throttleWindowBytes += bytes;
+    final bytesPerMs = _speedLimitKbps * 1024 / 1000;
+    final targetMs = _throttleWindowBytes / bytesPerMs;
+    final actualMs = (now - _throttleWindowStartMs).toDouble();
+    final behindMs = targetMs - actualMs;
+    if (behindMs < 1) return;
+    final waitMs = behindMs > 1000 ? 1000 : behindMs;
+    await Future<void>.delayed(Duration(milliseconds: waitMs.round()));
+  }
+
+  /// 测试缝：直接驱动一次节流，避免测试里造真实网络吞吐。
+  @visibleForTesting
+  Future<void> debugThrottleForTests(int bytes) => _throttle(bytes);
+
   Future<void> flush() async {
     _saveTimer?.cancel();
     _saveTimer = null;
@@ -909,6 +964,7 @@ class DownloadManager extends ChangeNotifier {
           'v': 2,
           'wifiOnly': _onlyWifi,
           'concurrency': _concurrency,
+          'speedLimitKbps': _speedLimitKbps,
           'tasks': [for (final task in _tasks) task.toJson()],
         }),
       );
@@ -946,6 +1002,9 @@ class DownloadManager extends ChangeNotifier {
     _removed = false;
     _activeIds.clear();
     _concurrency = 1;
+    _speedLimitKbps = 0;
+    _throttleWindowBytes = 0;
+    _throttleWindowStartMs = 0;
     _speedSamples.clear();
     _loaded = true;
     _loading = null;
@@ -968,6 +1027,7 @@ class DownloadManager extends ChangeNotifier {
             'v': 2,
             'wifiOnly': _onlyWifi,
             'concurrency': _concurrency,
+            'speedLimitKbps': _speedLimitKbps,
             'tasks': [for (final task in _tasks) task.toJson()],
           }),
         );

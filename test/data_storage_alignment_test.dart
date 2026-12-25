@@ -95,7 +95,13 @@ void main() {
     expect(find.text('同时下载数'), findsOneWidget);
     expect(find.text('仅 WiFi 下载'), findsOneWidget);
     expect(find.text('复制播放地址'), findsOneWidget);
-    expect(find.textContaining('线程数、限速、分片大小这类参数本版没有实现'), findsOneWidget);
+    // 限速已真实生效，说明改成只承认线程数与分片仍未实现。
+    expect(find.text('下载限速'), findsOneWidget);
+    expect(find.text('不限速'), findsOneWidget);
+    expect(
+      find.textContaining('线程数与分片大小本版没有实现'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('下载管理点打开缓存页直达缓存列表', (tester) async {
