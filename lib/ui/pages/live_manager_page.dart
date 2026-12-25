@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/nav.dart';
 import '../../core/store_scope.dart';
@@ -30,10 +31,46 @@ class LiveChannelBrowserState extends State<LiveChannelBrowser> {
   final Map<String, _LiveState> _states = <String, _LiveState>{};
   String _query = '';
 
+  /// 收藏的频道 id（就是频道的主播放地址，和 MediaItem.id 同源）。
+  final Set<String> _favorites = <String>{};
+  bool _onlyFavorites = false;
+  static const _favoritesKey = 'flutter.arcaneLiveFavorites';
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadFavorites());
+  }
+
   @override
   void dispose() {
     _search.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadFavorites() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getStringList(_favoritesKey);
+      if (raw == null || !mounted) return;
+      setState(() => _favorites
+        ..clear()
+        ..addAll(raw));
+    } on Object {
+      // 偏好不可用时按“没有收藏”处理，不影响浏览频道。
+    }
+  }
+
+  Future<void> _toggleFavorite(String id) async {
+    setState(() {
+      if (!_favorites.remove(id)) _favorites.add(id);
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_favoritesKey, _favorites.toList());
+    } on Object {
+      // 写不进去也不回滚：当前会话的收藏状态照常生效。
+    }
   }
 
   Future<void> _load(AppStore store, SourceInfo source) async {
@@ -114,6 +151,66 @@ class LiveChannelBrowserState extends State<LiveChannelBrowser> {
             ),
           ),
         ),
+        // 只看收藏：收藏是本地偏好（flutter.arcaneLiveFavorites），
+        // 没收藏时按钮仍可点，但会如实说没有收藏。
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(
+            children: [
+              InkWell(
+                key: const ValueKey('live-manager-favorites-toggle'),
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => setState(() => _onlyFavorites = !_onlyFavorites),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _onlyFavorites
+                        ? (LcbColors.isDark
+                              ? const Color(0x33FFFFFF)
+                              : const Color(0xFFE4EAF3))
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: _onlyFavorites
+                          ? (LcbColors.isDark
+                                ? const Color(0x66FFFFFF)
+                                : const Color(0xFF3E5F8C))
+                          : (LcbColors.isDark
+                                ? const Color(0x22FFFFFF)
+                                : const Color(0xFFDCE4EF)),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _onlyFavorites
+                            ? CupertinoIcons.star_fill
+                            : CupertinoIcons.star,
+                        size: 14,
+                        color: LcbColors.textSecondary,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        '只看收藏 ${_favorites.length}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: _onlyFavorites
+                              ? FontWeight.w700
+                              : FontWeight.w400,
+                          color: LcbColors.text,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
         for (final source in lives) _buildSource(store, source),
       ],
     );
@@ -161,19 +258,21 @@ class LiveChannelBrowserState extends State<LiveChannelBrowser> {
       );
     }
     final needle = _query.trim();
-    final channels = needle.isEmpty
-        ? state.channels
-        : [
-            for (final channel in state.channels)
-              if (channel.title.contains(needle)) channel,
-          ];
+    final channels = [
+      for (final channel in state.channels)
+        if ((needle.isEmpty || channel.title.contains(needle)) &&
+            (!_onlyFavorites || _favorites.contains(channel.id)))
+          channel,
+    ];
     if (channels.isEmpty) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _LiveHeaderRow(
             name: source.name,
-            trailing: needle.isEmpty ? '没有频道' : '没有匹配的频道',
+            trailing: needle.isNotEmpty
+                ? '没有匹配的频道'
+                : (_onlyFavorites ? '没有收藏的频道' : '没有频道'),
             onReload: () => unawaited(_load(store, source)),
           ),
           const SizedBox(height: 8),
@@ -197,7 +296,10 @@ class LiveChannelBrowserState extends State<LiveChannelBrowser> {
             for (final channel in channels.take(120))
               _LiveChannelChip(
                 item: channel,
+                favorite: _favorites.contains(channel.id),
                 onTap: () => LcbPlayScope.playOf(context, channel),
+                onToggleFavorite: () =>
+                    unawaited(_toggleFavorite(channel.id)),
               ),
           ],
         ),
@@ -277,10 +379,17 @@ class _LiveHeaderRow extends StatelessWidget {
 }
 
 class _LiveChannelChip extends StatelessWidget {
-  const _LiveChannelChip({required this.item, required this.onTap});
+  const _LiveChannelChip({
+    required this.item,
+    required this.onTap,
+    required this.favorite,
+    required this.onToggleFavorite,
+  });
 
   final MediaItem item;
   final VoidCallback onTap;
+  final bool favorite;
+  final VoidCallback onToggleFavorite;
 
   @override
   Widget build(BuildContext context) {
@@ -318,6 +427,25 @@ class _LiveChannelChip extends StatelessWidget {
                   ),
                 ),
               ],
+              const SizedBox(width: 4),
+              // 星标是独立热区：点它只收藏，不触发播放。
+              GestureDetector(
+                key: ValueKey('live-manager-fav-${item.title}'),
+                behavior: HitTestBehavior.opaque,
+                onTap: onToggleFavorite,
+                child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: Icon(
+                    favorite ? CupertinoIcons.star_fill : CupertinoIcons.star,
+                    size: 14,
+                    color: favorite
+                        ? (LcbColors.isDark
+                              ? const Color(0xFFF2C879)
+                              : const Color(0xFFB8860B))
+                        : LcbColors.textTertiary,
+                  ),
+                ),
+              ),
             ],
           ),
         ),

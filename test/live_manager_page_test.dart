@@ -189,4 +189,77 @@ void main() {
     expect(find.text('频道'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('直播频道收藏：星标只收藏不播放，只看收藏可过滤，并写进偏好', (tester) async {
+    MediaItem? played;
+    LiveChannelBrowser.fetchOverride =
+        (url) async => (text: _m3u, latencyMs: 1, error: null);
+    addTearDown(() => LiveChannelBrowser.fetchOverride = null);
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final store = await _storeWithLive();
+    await tester.pumpWidget(
+      StoreScope(
+        store: store,
+        child: MaterialApp(
+          home: Scaffold(
+            body: LcbPlayScope(
+              play: (item, {int? episodeIndex}) => played = item,
+              child: const SingleChildScrollView(child: LiveChannelBrowser()),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.runAsync(
+      () async => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('只看收藏 0'), findsOneWidget);
+
+    // 点 CCTV1 的星标：只收藏，不触发播放。
+    await tester.tap(find.byKey(const ValueKey('live-manager-fav-CCTV1')));
+    await tester.pumpAndSettle();
+    expect(played, isNull, reason: '点星标不应该起播');
+    expect(find.text('只看收藏 1'), findsOneWidget);
+
+    // 只看收藏：列表里只剩收藏的那一个。
+    await tester.tap(
+      find.byKey(const ValueKey('live-manager-favorites-toggle')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('live-manager-channel-CCTV1')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('live-manager-channel-湖南卫视')),
+      findsNothing,
+    );
+
+    // 写进偏好，重进页面还在。
+    final prefs = await SharedPreferences.getInstance();
+    expect(
+      prefs.getStringList('flutter.arcaneLiveFavorites'),
+      contains('http://example.test/cctv1.m3u8'),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('直播频道收藏：一个都没收藏时只看收藏显示如实空态', (tester) async {
+    await _pumpBrowser(tester);
+    await tester.tap(
+      find.byKey(const ValueKey('live-manager-favorites-toggle')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('没有收藏的频道'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('live-manager-channel-CCTV1')),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+  });
 }
