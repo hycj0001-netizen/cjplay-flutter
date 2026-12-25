@@ -90,4 +90,52 @@ void main() {
     expect(jump, findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('选集范围超过 6 段时收成下拉，点选可切到该段', (tester) async {
+    // 200 集 = 10 段，超过阈值 6，应该只留一个下拉而不是铺 10 个胶囊。
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final store = await AppStore.load();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StoreScope(
+          store: store,
+          child: DetailPage(
+            item: MediaItem(
+              id: 'long-series',
+              title: '超长剧测试',
+              posterSeed: 3,
+              year: 2026,
+              episodes: List.generate(200, (i) => '第${i + 1}集'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+
+    // 下拉出现（当前段 1-20），并且「共 10 段」如实写出来。
+    final dropdown = find.byKey(const ValueKey('detail-range-dropdown'));
+    expect(dropdown, findsOneWidget);
+    expect(find.text('共 10 段'), findsOneWidget);
+    // 旧形态不会铺满：最后一段的独立胶囊不该存在。
+    expect(find.text('181-200'), findsNothing);
+
+    await tester.tap(dropdown);
+    await tester.pumpAndSettle();
+    expect(find.text('选集范围'), findsOneWidget);
+    // 选项里每一段都在（含最后一段）。
+    expect(find.text('181-200'), findsOneWidget);
+    await tester.tap(find.text('181-200'));
+    await tester.pumpAndSettle();
+
+    // 切到第 10 段：第 181 集可见，第 1 集不再渲染。
+    expect(find.text('第181集'), findsOneWidget);
+    expect(find.text('第1集'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

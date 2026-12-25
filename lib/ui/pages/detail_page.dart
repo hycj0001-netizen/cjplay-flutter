@@ -1053,6 +1053,36 @@ class _EpisodeHeader extends StatelessWidget {
 
   static const _pageSize = 20;
 
+  /// 范围胶囊超过这个数量就改成下拉：1000 集会铺出 50 个胶囊，把整块版面
+  /// 挤满，而用户真正要的只是「跳到第几段」。
+  static const _maxRangePills = 6;
+
+  /// 第 [i] 段的显示标签，正序/倒序用同一套算法，测试依赖 `1-20` 这种写法。
+  String _rangeLabel(int i, int start) {
+    if (descending) {
+      final from = (total - i * _pageSize).clamp(0, total);
+      final to = ((total - (i + 1) * _pageSize).clamp(0, total)) + 1;
+      return '$from-$to';
+    }
+    return '${start + 1}-${(start + _pageSize).clamp(0, total)}';
+  }
+
+  /// 分段太多时用下拉选：选项仍是同样的 `1-20` 标签，选中即切段。
+  Future<void> _pickRange(BuildContext context) async {
+    final picked = await showLcbChoiceDialog<int>(
+      context: context,
+      title: '选集范围',
+      options: [
+        for (final (i, start) in ranges.indexed)
+          (value: i, label: _rangeLabel(i, start), hint: null),
+      ],
+      isCurrent: (value) => value == selectedRange,
+      footer: '共 $total 集，每段 $_pageSize 集',
+    );
+    if (picked == null || picked == selectedRange) return;
+    onRange(picked);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (shellUsesBottomNav(MediaQuery.sizeOf(context).width)) {
@@ -1127,30 +1157,50 @@ class _EpisodeHeader extends StatelessWidget {
           ),
           if (ranges.length > 1) ...[
             const SizedBox(height: 12),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                // Two page pills share the card width on phones. A fixed 92px
-                // left too much empty space after the compact filter row.
-                const gap = 10.0;
-                final pillWidth = (constraints.maxWidth - gap) / 2;
-                return Wrap(
-                  spacing: gap,
-                  runSpacing: 8,
-                  children: [
-                    for (final (i, start) in ranges.indexed)
-                      _RangePill(
-                        label: descending
-                            ? '${(total - i * _pageSize).clamp(0, total)}-'
-                                '${((total - (i + 1) * _pageSize).clamp(0, total)) + 1}'
-                            : '${start + 1}-${(start + _pageSize).clamp(0, total)}',
-                        selected: i == selectedRange,
-                        width: pillWidth,
-                        onTap: () => onRange(i),
-                      ),
-                  ],
-                );
-              },
-            ),
+            if (ranges.length > _maxRangePills)
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _FilterChip(
+                    key: const ValueKey('detail-range-dropdown'),
+                    label: _rangeLabel(
+                      selectedRange,
+                      ranges[selectedRange.clamp(0, ranges.length - 1)],
+                    ),
+                    icon: CupertinoIcons.rectangle_split_3x1,
+                    caret: true,
+                    onTap: () => _pickRange(context),
+                  ),
+                  _FilterChip(
+                    label: '共 ${ranges.length} 段',
+                    icon: CupertinoIcons.list_number,
+                    onTap: () => _pickRange(context),
+                  ),
+                ],
+              )
+            else
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  // Two page pills share the card width on phones. A fixed 92px
+                  // left too much empty space after the compact filter row.
+                  const gap = 10.0;
+                  final pillWidth = (constraints.maxWidth - gap) / 2;
+                  return Wrap(
+                    spacing: gap,
+                    runSpacing: 8,
+                    children: [
+                      for (final (i, start) in ranges.indexed)
+                        _RangePill(
+                          label: _rangeLabel(i, start),
+                          selected: i == selectedRange,
+                          width: pillWidth,
+                          onTap: () => onRange(i),
+                        ),
+                    ],
+                  );
+                },
+              ),
           ],
         ],
       );
@@ -1236,21 +1286,40 @@ class _EpisodeHeader extends StatelessWidget {
         ),
         if (ranges.length > 1) ...[
           const SizedBox(height: 13),
-          Row(
-            children: [
-              for (final (i, start) in ranges.indexed) ...[
-                if (i > 0) const SizedBox(width: 14),
-                _RangePill(
-                  label: descending
-                      ? '${(total - i * _pageSize).clamp(0, total)}-'
-                          '${((total - (i + 1) * _pageSize).clamp(0, total)) + 1}'
-                      : '${start + 1}-${(start + _pageSize).clamp(0, total)}',
-                  selected: i == selectedRange,
-                  onTap: () => onRange(i),
+          if (ranges.length > _maxRangePills)
+            Row(
+              children: [
+                _FilterChip(
+                  key: const ValueKey('detail-range-dropdown'),
+                  label: _rangeLabel(
+                    selectedRange,
+                    ranges[selectedRange.clamp(0, ranges.length - 1)],
+                  ),
+                  icon: CupertinoIcons.rectangle_split_3x1,
+                  caret: true,
+                  onTap: () => _pickRange(context),
+                ),
+                const SizedBox(width: 10),
+                _FilterChip(
+                  label: '共 ${ranges.length} 段',
+                  icon: CupertinoIcons.list_number,
+                  onTap: () => _pickRange(context),
                 ),
               ],
-            ],
-          ),
+            )
+          else
+            Row(
+              children: [
+                for (final (i, start) in ranges.indexed) ...[
+                  if (i > 0) const SizedBox(width: 14),
+                  _RangePill(
+                    label: _rangeLabel(i, start),
+                    selected: i == selectedRange,
+                    onTap: () => onRange(i),
+                  ),
+                ],
+              ],
+            ),
         ],
       ],
     );
