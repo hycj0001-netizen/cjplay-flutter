@@ -323,6 +323,26 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
+  /// 已完成缓存的真实占用：直接读磁盘上成品文件的大小，不拿任务里的
+  /// 字节字段估算（HLS 记的是分片数，直链中途失败时字段也会偏大）。
+  Future<({int files, int bytes})> completedStats() async {
+    await ensureLoaded();
+    var files = 0;
+    var bytes = 0;
+    for (final task in _tasks) {
+      if (task.status != DownloadStatus.completed) continue;
+      try {
+        final file = File(task.filePath);
+        if (!await file.exists()) continue;
+        files++;
+        bytes += await file.length();
+      } on Object {
+        // 读不到大小的文件不计入，宁少不多。
+      }
+    }
+    return (files: files, bytes: bytes);
+  }
+
   Future<DownloadTask> enqueue({
     required String title,
     required String episode,

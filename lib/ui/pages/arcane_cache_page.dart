@@ -21,12 +21,15 @@ class ArcaneCachePage extends StatefulWidget {
 
 class _ArcaneCachePageState extends State<ArcaneCachePage> {
   final DownloadManager _manager = DownloadManager.instance;
+  ({int files, int bytes}) _stats = (files: 0, bytes: 0);
+  bool _statsLoading = true;
 
   @override
   void initState() {
     super.initState();
     _manager.addListener(_onChanged);
     unawaited(_manager.ensureLoaded());
+    unawaited(_refreshStats());
   }
 
   @override
@@ -36,7 +39,23 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
   }
 
   void _onChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    unawaited(_refreshStats());
+  }
+
+  /// 已完成缓存的占用每次都从磁盘真实文件重新读，避免显示过期数字。
+  Future<void> _refreshStats() async {
+    final stats = await _manager.completedStats();
+    if (!mounted) return;
+    if (stats.files == _stats.files && stats.bytes == _stats.bytes) {
+      if (_statsLoading) setState(() => _statsLoading = false);
+      return;
+    }
+    setState(() {
+      _stats = stats;
+      _statsLoading = false;
+    });
   }
 
   Future<void> _confirmRemove(DownloadTask task) async {
@@ -201,6 +220,27 @@ class _ArcaneCachePageState extends State<ArcaneCachePage> {
                       minimumSize: const Size(0, 32),
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                key: const ValueKey('arcane-cache-stats'),
+                children: [
+                  Icon(
+                    CupertinoIcons.folder,
+                    size: 15,
+                    color: quiet,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    _statsLoading
+                        ? '正在统计缓存占用…'
+                        : (_stats.files == 0
+                              ? '还没有已完成的缓存文件'
+                              : '已缓存 ${_stats.files} 个文件 · 占用 ${_formatBytes(_stats.bytes)}'),
+                    key: const ValueKey('arcane-cache-stats-text'),
+                    style: TextStyle(fontSize: 12.5, color: quiet),
                   ),
                 ],
               ),

@@ -47,6 +47,23 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+
+  /// 占用统计要真实读盘：必须在 runAsync 里泵页面，fake async 下这次 IO 永远
+  /// 不会完成，页面会停在「正在统计缓存占用…」。
+  Future<void> pumpPageAwaitingStats(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: ArcaneCachePage())),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    });
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('缓存页空态：安卓原版文案、仅 WiFi 开关可切换', (tester) async {
     await pumpPage(tester);
     expect(find.byKey(const ValueKey('arcane-cache-title')), findsOneWidget);
@@ -266,6 +283,51 @@ void main() {
     await tester.pumpAndSettle();
     expect(manager.concurrency, 2);
     await tester.runAsync(() async => manager.flush());
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('缓存页显示真实占用：已完成文件数与磁盘体积', (tester) async {
+    final payload = _pattern(20000, 6);
+    late HttpServer server;
+    await tester.runAsync(() async {
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((req) async {
+        req.response.headers.contentLength = payload.length;
+        req.response.add(payload);
+        await req.response.close();
+      });
+    });
+    addTearDown(() async => server.close(force: true));
+
+    late DownloadTask task;
+    await tester.runAsync(() async {
+      task = await manager.enqueue(
+        title: '占用统计电影',
+        episode: '正片',
+        url: 'http://127.0.0.1:${server.port}/size.mp4',
+      );
+      final deadline = DateTime.now().add(const Duration(seconds: 6));
+      while (task.status != DownloadStatus.completed &&
+          task.status != DownloadStatus.failed &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      await manager.flush();
+    });
+    expect(task.status, DownloadStatus.completed);
+
+    await pumpPageAwaitingStats(tester);
+
+    expect(find.byKey(const ValueKey('arcane-cache-stats')), findsOneWidget);
+    expect(find.textContaining('已缓存 1 个文件'), findsOneWidget);
+    expect(find.textContaining('19.5 KB'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('缓存页空占用：没有已完成文件时如实说明', (tester) async {
+    await pumpPageAwaitingStats(tester);
+    expect(find.byKey(const ValueKey('arcane-cache-stats-text')), findsOneWidget);
+    expect(find.text('还没有已完成的缓存文件'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
