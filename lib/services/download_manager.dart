@@ -40,7 +40,8 @@ class DownloadTask {
   final Map<String, String> headers;
 
   /// 最终文件绝对路径（直链保留原扩展名；HLS 为 .ts）。
-  final String filePath;
+  /// 可变：m3u8 解析出 EXT-X-MAP（fMP4）时扩展名要从 .ts 换成 .mp4。
+  String filePath;
   final int createdAt;
   bool isHls;
   DownloadStatus status;
@@ -702,8 +703,8 @@ class DownloadManager extends ChangeNotifier {
   }
 
   Future<void> _runHls(DownloadTask task) async {
-    final part = File('${task.filePath}.part');
-    final playlistFile = File('${task.filePath}.m3u8');
+    var part = File('${task.filePath}.part');
+    var playlistFile = File('${task.filePath}.m3u8');
     await part.parent.create(recursive: true);
     var playlistText = '';
     Uri playlistUri = Uri.parse(task.url);
@@ -739,12 +740,18 @@ class DownloadManager extends ChangeNotifier {
         await playlistFile.writeAsString(playlistText);
       }
     }
-    if (playlistText.contains('#EXT-X-MAP:')) {
-      throw const FormatException('暂不支持分段式（fMP4）缓存，请换普通视频线路');
-    }
     final parsed = _parseMediaPlaylist(playlistText, playlistUri);
     if (parsed.segments.isEmpty) {
       throw const FormatException('播放列表里没有可下载的视频分片');
+    }
+    // fMP4（EXT-X-MAP）的成品是 mp4：分片是裸 moof+mdat，必须先写初始化段
+    // 才能播放。扩展名从 .ts 换成 .mp4，避免播放器按 TS 解析失败。
+    final initSegment = parsed.initSegment;
+    if (initSegment != null && task.filePath.endsWith('.ts')) {
+      final mp4Path = '${task.filePath.substring(0, task.filePath.length - 3)}.mp4';
+      task.filePath = mp4Path;
+      part = File('$mp4Path.part');
+      playlistFile = File('$mp4Path.m3u8');
     }
     task.isHls = true;
     task.segmentsTotal = parsed.segments.length;
@@ -759,6 +766,21 @@ class DownloadManager extends ChangeNotifier {
     task.totalBytes = parsed.segments.length;
     task.receivedBytes = done;
     notifyListeners();
+    // fMP4：成品文件开头必须是初始化段。只在从零开始时写一次；续传时它已经在
+    // 文件头部，不能重复追加（重复的 moov 会让整段视频解不出来）。
+    if (initSegment != null && done == 0) {
+      final initBytes = await _fetchBytes(
+        task,
+        initSegment.uri,
+        rangeStart: initSegment.rangeStart,
+        rangeLength: initSegment.rangeLength,
+      );
+      if (initBytes.isEmpty) {
+        throw const FormatException('fMP4 初始化段是空的');
+      }
+      await part.writeAsBytes(initBytes, flush: true);
+      await _throttle(initBytes.length);
+    }
     final keyCache = <String, Uint8List>{};
     for (var i = done; i < parsed.segments.length; i++) {
       if (task.status != DownloadStatus.downloading ||
@@ -767,7 +789,12 @@ class DownloadManager extends ChangeNotifier {
         return;
       }
       final segment = parsed.segments[i];
-      var bytes = await _fetchBytes(task, segment.uri);
+      var bytes = await _fetchBytes(
+        task,
+        segment.uri,
+        rangeStart: segment.rangeStart,
+        rangeLength: segment.rangeLength,
+      );
       if (segment.keyUri != null) {
         final keyUri = segment.keyUri!;
         var key = keyCache[keyUri];
@@ -805,12 +832,25 @@ class DownloadManager extends ChangeNotifier {
     return (text: utf8.decode(bytes, allowMalformed: true), uri: uri);
   }
 
-  Future<Uint8List> _fetchBytes(DownloadTask task, Uri uri) async {
+  Future<Uint8List> _fetchBytes(
+    DownloadTask task,
+    Uri uri, {
+    int? rangeStart,
+    int? rangeLength,
+  }) async {
     final client = _clients[task.id] ??= HttpClient()
       ..connectionTimeout = const Duration(seconds: 15)
       ..idleTimeout = const Duration(seconds: 15);
     final req = await client.getUrl(uri);
     req.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+    // fMP4 常把整段放进一个文件，用 Range 只取需要的那一段字节。
+    if (rangeLength != null && rangeLength > 0) {
+      final start = rangeStart ?? 0;
+      req.headers.set(
+        HttpHeaders.rangeHeader,
+        'bytes=$start-${start + rangeLength - 1}',
+      );
+    }
     for (final entry in task.headers.entries) {
       try {
         req.headers.set(entry.key, entry.value);
@@ -1112,15 +1152,33 @@ List<(int, String)> _parseMasterVariants(String text) {
 }
 
 class _HlsSegment {
-  _HlsSegment(this.uri, this.keyUri, this.iv);
+  _HlsSegment(this.uri, this.keyUri, this.iv, {this.rangeStart, this.rangeLength});
   final Uri uri;
   final String? keyUri;
   final Uint8List iv;
+
+  /// `#EXT-X-BYTERANGE`：同一个文件里的字节区间。fMP4 常用。
+  final int? rangeStart;
+  final int? rangeLength;
+
+  bool get hasRange => rangeLength != null && rangeLength! > 0;
+}
+
+/// `#EXT-X-MAP`：fMP4 的初始化段（moov），必须先写进成品文件开头，
+/// 否则后续分片无法解码。
+class _HlsInitSegment {
+  _HlsInitSegment(this.uri, {this.rangeStart, this.rangeLength});
+  final Uri uri;
+  final int? rangeStart;
+  final int? rangeLength;
+
+  bool get hasRange => rangeLength != null && rangeLength! > 0;
 }
 
 class _ParsedMediaPlaylist {
-  _ParsedMediaPlaylist(this.segments);
+  _ParsedMediaPlaylist(this.segments, {this.initSegment});
   final List<_HlsSegment> segments;
+  final _HlsInitSegment? initSegment;
 }
 
 _ParsedMediaPlaylist _parseMediaPlaylist(String text, Uri base) {
@@ -1132,6 +1190,11 @@ _ParsedMediaPlaylist _parseMediaPlaylist(String text, Uri base) {
   var pendingKey = false;
   final segments = <_HlsSegment>[];
   var expectSegment = false;
+  _HlsInitSegment? initSegment;
+  // EXT-X-BYTERANGE 只带长度时，起点接在上一段末尾（同一 URI 才有意义）。
+  final rangeCursor = <String, int>{};
+  int? pendingRangeStart;
+  int? pendingRangeLength;
   for (final raw in lines) {
     final line = raw.trim();
     if (line.isEmpty) continue;
@@ -1140,6 +1203,45 @@ _ParsedMediaPlaylist _parseMediaPlaylist(String text, Uri base) {
             line.substring('#EXT-X-MEDIA-SEQUENCE:'.length).trim(),
           ) ??
           0;
+      continue;
+    }
+    if (line.startsWith('#EXT-X-MAP:')) {
+      // fMP4 的初始化段：URI 必填，BYTERANGE 可选（"长度@起点" 或 "长度"）。
+      final attrs = _parseAttributes(line.substring('#EXT-X-MAP:'.length));
+      final uri = attrs['URI'];
+      if (uri == null || uri.isEmpty) {
+        throw const FormatException('fMP4 初始化段缺少地址');
+      }
+      int? start;
+      int? length;
+      final range = attrs['BYTERANGE'];
+      if (range != null && range.isNotEmpty) {
+        final at = range.indexOf('@');
+        if (at < 0) {
+          length = int.tryParse(range.trim());
+          start = 0;
+        } else {
+          length = int.tryParse(range.substring(0, at).trim());
+          start = int.tryParse(range.substring(at + 1).trim());
+        }
+      }
+      initSegment = _HlsInitSegment(
+        base.resolve(uri),
+        rangeStart: start,
+        rangeLength: length,
+      );
+      continue;
+    }
+    if (line.startsWith('#EXT-X-BYTERANGE:')) {
+      final value = line.substring('#EXT-X-BYTERANGE:'.length).trim();
+      final at = value.indexOf('@');
+      if (at < 0) {
+        pendingRangeLength = int.tryParse(value);
+        pendingRangeStart = null;
+      } else {
+        pendingRangeLength = int.tryParse(value.substring(0, at).trim());
+        pendingRangeStart = int.tryParse(value.substring(at + 1).trim());
+      }
       continue;
     }
     if (line.startsWith('#EXT-X-KEY:')) {
@@ -1176,15 +1278,27 @@ _ParsedMediaPlaylist _parseMediaPlaylist(String text, Uri base) {
       pendingKey = false;
       pendingKeyIv = null;
     }
+    final resolved = base.resolve(line);
+    int? segStart;
+    int? segLength;
+    if (pendingRangeLength != null) {
+      segLength = pendingRangeLength;
+      segStart = pendingRangeStart ?? rangeCursor[resolved.toString()] ?? 0;
+      rangeCursor[resolved.toString()] = segStart + segLength;
+      pendingRangeLength = null;
+      pendingRangeStart = null;
+    }
     segments.add(
       _HlsSegment(
-        base.resolve(line),
+        resolved,
         currentKeyUri,
         currentExplicitIv ?? _sequenceIv(seq),
+        rangeStart: segStart,
+        rangeLength: segLength,
       ),
     );
   }
-  return _ParsedMediaPlaylist(segments);
+  return _ParsedMediaPlaylist(segments, initSegment: initSegment);
 }
 
 Map<String, String> _parseAttributes(String input) {

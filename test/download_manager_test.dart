@@ -782,4 +782,113 @@ void main() {
         reason: '单次节流不应超过约 1 秒，实际 ${watch.elapsedMilliseconds}ms');
     await manager.setSpeedLimitKbps(0);
   });
+
+  test('fMP4 分片：EXT-X-MAP 初始化段写进成品开头，扩展名为 .mp4', () async {
+    final init = _pattern(400, 11);
+    final s0 = _pattern(900, 12);
+    final s1 = _pattern(700, 13);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      if (req.uri.path == '/fmp4/index.m3u8') {
+        req.response.write(
+          '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n'
+          '#EXT-X-MAP:URI="init.mp4"\n'
+          '#EXTINF:4.0,\nseg0.m4s\n#EXTINF:4.0,\nseg1.m4s\n#EXT-X-ENDLIST\n',
+        );
+        await req.response.close();
+        return;
+      }
+      if (req.uri.path == '/fmp4/init.mp4') {
+        req.response.add(init);
+        await req.response.close();
+        return;
+      }
+      if (req.uri.path == '/fmp4/seg0.m4s') {
+        req.response.add(s0);
+        await req.response.close();
+        return;
+      }
+      if (req.uri.path == '/fmp4/seg1.m4s') {
+        req.response.add(s1);
+        await req.response.close();
+        return;
+      }
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+
+    final task = await manager.enqueue(
+      title: 'fMP4 剧',
+      episode: '第1集',
+      url: 'http://127.0.0.1:${server.port}/fmp4/index.m3u8',
+    );
+    await _waitUntil(
+      () => task.status == DownloadStatus.completed,
+      reason: 'fMP4 下载没有完成：${task.status} ${task.error}',
+    );
+    // 成品 = 初始化段 + 两个分片，顺序不能乱。
+    final merged = await File(task.filePath).readAsBytes();
+    expect(merged, [...init, ...s0, ...s1]);
+    expect(task.filePath.endsWith('.mp4'), isTrue,
+        reason: 'fMP4 成品应是 mp4：${task.filePath}');
+    expect(task.segmentsTotal, 2);
+    expect(task.segmentsDone, 2);
+  });
+
+  test('fMP4 字节范围：分片用 Range 只取自己那段', () async {
+    final init = _pattern(300, 21);
+    final s0 = _pattern(500, 22);
+    final s1 = _pattern(400, 23);
+    final ranges = <String>[];
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      if (req.uri.path == '/br/index.m3u8') {
+        req.response.write(
+          '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n'
+          '#EXT-X-MAP:URI="all.mp4",BYTERANGE="300@0"\n'
+          '#EXTINF:4.0,\n#EXT-X-BYTERANGE:500@300\nall.mp4\n'
+          '#EXTINF:4.0,\n#EXT-X-BYTERANGE:400@800\nall.mp4\n#EXT-X-ENDLIST\n',
+        );
+        await req.response.close();
+        return;
+      }
+      if (req.uri.path == '/br/all.mp4') {
+        final range = req.headers.value(HttpHeaders.rangeHeader);
+        ranges.add(range ?? 'none');
+        final all = [...init, ...s0, ...s1];
+        if (range == null) {
+          req.response.add(all);
+        } else {
+          // 只回请求的那段，模拟真实服务器。
+          final m = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range);
+          final start = int.parse(m!.group(1)!);
+          final end = int.parse(m.group(2)!);
+          req.response.add(all.sublist(start, end + 1));
+        }
+        await req.response.close();
+        return;
+      }
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+
+    final task = await manager.enqueue(
+      title: '字节范围剧',
+      episode: '第1集',
+      url: 'http://127.0.0.1:${server.port}/br/index.m3u8',
+    );
+    await _waitUntil(
+      () => task.status == DownloadStatus.completed,
+      reason: '字节范围下载没有完成：${task.status} ${task.error}',
+    );
+    final merged = await File(task.filePath).readAsBytes();
+    expect(merged, [...init, ...s0, ...s1]);
+    // 三次请求都带 Range，且起点分别是 0 / 300 / 800。
+    expect(ranges.length, 3);
+    expect(ranges[0], 'bytes=0-299');
+    expect(ranges[1], 'bytes=300-799');
+    expect(ranges[2], 'bytes=800-1199');
+  });
 }
