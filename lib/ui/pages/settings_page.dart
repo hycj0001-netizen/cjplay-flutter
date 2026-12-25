@@ -1,4 +1,4 @@
-﻿import 'dart:async' show Timer, unawaited;
+import 'dart:async' show Timer, unawaited;
 import 'dart:io' show Directory, Platform, Process;
 
 import 'package:file_selector/file_selector.dart'
@@ -2125,6 +2125,20 @@ padding: const EdgeInsets.symmetric(horizontal: 4),
               onTap: () => _pickSpeedLimit(),
             ),
             _Row(
+              key: const ValueKey('settings-download-auto-retry'),
+              icon: CupertinoIcons.refresh,
+              color: LcbColors.sysTeal,
+              title: '失败自动重试',
+              subtitle: '最多 3 次（2/4/8 秒退避）；4xx 与格式错误不重试',
+              toggle: true,
+              toggleValue: DownloadManager.instance.autoRetry,
+              onToggle: (value) async {
+                await DownloadManager.instance.setAutoRetry(value);
+                // 开关是受控的：改完立刻重建，别等下次进页面才变。
+                if (mounted) setState(() {});
+              },
+            ),
+            _Row(
               icon: CupertinoIcons.link,
               color: LcbColors.sysGray,
               title: '复制播放地址',
@@ -2133,7 +2147,7 @@ padding: const EdgeInsets.symmetric(horizontal: 4),
           ],
         ),
         const _Note(
-          '线程数与分片大小本版没有实现，所以这里不画假开关；限速是真实生效的。',
+          '线程数与分片大小本版没有实现，所以这里不画假开关；限速与失败自动重试都是真实生效的。',
         ),
       ];
 

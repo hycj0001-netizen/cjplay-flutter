@@ -165,6 +165,10 @@ class DownloadManager extends ChangeNotifier {
   int _concurrency = 1;
   /// 限速（KB/s）。0 表示不限速。真实生效：下载循环按这个速率节流。
   int _speedLimitKbps = 0;
+
+  /// 失败后是否自动重试。默认开；关掉后失败立即停在 failed，由用户手动继续。
+  /// 流量敏感、或用计费网络时用户会想关掉它，所以做成真实开关而不是写死。
+  bool _autoRetry = true;
   bool _removed = false;
   int _counter = 0;
   int _lastNotifyMs = 0;
@@ -182,6 +186,7 @@ class DownloadManager extends ChangeNotifier {
   bool get onlyWifi => _onlyWifi;
   int get concurrency => _concurrency;
   int get speedLimitKbps => _speedLimitKbps;
+  bool get autoRetry => _autoRetry;
   bool get loaded => _loaded;
 
   Directory get directory =>
@@ -216,6 +221,8 @@ class DownloadManager extends ChangeNotifier {
           if (rawLimit is num) {
             _speedLimitKbps = rawLimit.toInt().clamp(0, 102400);
           }
+          // 缺字段（老版本存档）按默认「开」处理。
+          _autoRetry = decoded['autoRetry'] != false;
           final rawTasks = decoded['tasks'];
           if (rawTasks is List) {
             for (final item in rawTasks) {
@@ -327,6 +334,28 @@ class DownloadManager extends ChangeNotifier {
     _concurrency = next;
     notifyListeners();
     _kick();
+    unawaited(flush());
+  }
+
+  /// 打开/关闭失败自动重试。关掉时正在等待的那批重试也一并取消，
+  /// 免得多等一轮才停。
+  Future<void> setAutoRetry(bool value) async {
+    await ensureLoaded();
+    if (_autoRetry == value) return;
+    _autoRetry = value;
+    if (!value) {
+      for (final timer in _retryTimers.values) {
+        timer.cancel();
+      }
+      _retryTimers.clear();
+      for (final task in _tasks) {
+        if (task.status == DownloadStatus.queued && task.retryCount > 0) {
+          task.status = DownloadStatus.failed;
+          task.error = '${task.error ?? '下载失败'}（已关闭自动重试）';
+        }
+      }
+    }
+    notifyListeners();
     unawaited(flush());
   }
 
@@ -643,7 +672,9 @@ class DownloadManager extends ChangeNotifier {
         // 但次数有限（3 次，2s/4s/8s 退避），避免坏链把流量和电量烧光；
         // 次数用完才标成失败，由用户决定手动重试。4xx（除 408/429）这类
         // 客户端错误重试也不会变好，直接判定失败，别把失败状态拖后 14 秒。
-        if (_isRetryable(error) && task.retryCount < _maxAutoRetries) {
+        if (_autoRetry &&
+            _isRetryable(error) &&
+            task.retryCount < _maxAutoRetries) {
           task.retryCount++;
           final delay = _retryDelay(task.retryCount);
           task.status = DownloadStatus.queued;
@@ -1082,6 +1113,7 @@ class DownloadManager extends ChangeNotifier {
           'wifiOnly': _onlyWifi,
           'concurrency': _concurrency,
           'speedLimitKbps': _speedLimitKbps,
+          'autoRetry': _autoRetry,
           'tasks': [for (final task in _tasks) task.toJson()],
         }),
       );
@@ -1128,6 +1160,7 @@ class DownloadManager extends ChangeNotifier {
     _activeIds.clear();
     _concurrency = 1;
     _speedLimitKbps = 0;
+    _autoRetry = true;
     _throttleWindowBytes = 0;
     _throttleWindowStartMs = 0;
     _speedSamples.clear();
@@ -1153,6 +1186,7 @@ class DownloadManager extends ChangeNotifier {
             'wifiOnly': _onlyWifi,
             'concurrency': _concurrency,
             'speedLimitKbps': _speedLimitKbps,
+            'autoRetry': _autoRetry,
             'tasks': [for (final task in _tasks) task.toJson()],
           }),
         );

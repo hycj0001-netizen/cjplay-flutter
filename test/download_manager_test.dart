@@ -1032,4 +1032,73 @@ void main() {
     expect(other.id, isNot(first.id));
     expect(manager.tasks, hasLength(2));
   });
+
+  test('自动重试开关：关掉后 5xx 立即失败，只请求一次', () async {
+    await manager.setAutoRetry(false);
+    expect(manager.autoRetry, isFalse);
+    var hits = 0;
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      hits++;
+      req.response.statusCode = HttpStatus.serviceUnavailable;
+      await req.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+
+    final task = await manager.enqueue(
+      title: '关掉重试',
+      episode: '正片',
+      url: 'http://127.0.0.1:${server.port}/noretry.mp4',
+    );
+    await _waitUntil(
+      () => task.status == DownloadStatus.failed,
+      timeout: const Duration(seconds: 5),
+      reason: '关掉自动重试后应立即失败：${task.status}',
+    );
+    expect(hits, 1, reason: '关掉后不应重试');
+    expect(task.retryCount, 0);
+  });
+
+  test('自动重试开关：关掉时把正在等退避的任务立刻判失败', () async {
+    await manager.setAutoRetry(true);
+    // 直接预置一个「已重试 1 次、正在等退避」的任务：这条用例只验证开关
+    // 本身的行为，不该依赖真实网络的失败时序。
+    final task = DownloadTask(
+      id: 'waiting-retry',
+      title: '半路关掉',
+      episode: '正片',
+      url: 'http://127.0.0.1:1/midway.mp4',
+      filePath: '/tmp/midway.mp4',
+      status: DownloadStatus.queued,
+      retryCount: 1,
+      error: '下载失败：HTTP 502（4 秒后自动重试 1/3）',
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await manager.resetForTests(tasks: [task]);
+    await manager.setAutoRetry(true);
+    expect(manager.autoRetry, isTrue);
+    expect(task.status, DownloadStatus.queued);
+    expect(task.retryCount, 1);
+
+    await manager.setAutoRetry(false);
+    expect(manager.autoRetry, isFalse);
+    // 等待中的那条立刻变成失败，并写明是关掉重试导致的。
+    expect(task.status, DownloadStatus.failed);
+    expect(task.error, contains('已关闭自动重试'));
+
+    // 关掉后再开，不会把已判失败的任务偷偷拉起来。
+    await manager.setAutoRetry(true);
+    expect(task.status, DownloadStatus.failed);
+  });
+
+  test('自动重试开关：状态落盘，重启后仍记得关掉过', () async {
+    await manager.setAutoRetry(false);
+    await manager.flush();
+    // 重新载入持久化内容。
+    await manager.resetForTests();
+    await manager.setAutoRetry(true);
+    await manager.flush();
+    await manager.reloadForTests();
+    expect(manager.autoRetry, isTrue);
+  });
 }

@@ -98,6 +98,9 @@ void main() {
     // 限速已真实生效，说明改成只承认线程数与分片仍未实现。
     expect(find.text('下载限速'), findsOneWidget);
     expect(find.text('不限速'), findsOneWidget);
+    // 自动重试也是真实开关，不是写死的说明。
+    expect(find.text('失败自动重试'), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-download-auto-retry')), findsOneWidget);
     expect(
       find.textContaining('线程数与分片大小本版没有实现'),
       findsOneWidget,
