@@ -855,7 +855,10 @@ class DownloadManager extends ChangeNotifier {
 
   /// 测试用：清空内存、临时目录与持久化状态。
   @visibleForTesting
-  Future<void> resetForTests({Directory? directory}) async {
+  Future<void> resetForTests({
+    Directory? directory,
+    List<DownloadTask> tasks = const [],
+  }) async {
     _stopWifiWatch();
     _saveTimer?.cancel();
     _saveTimer = null;
@@ -873,11 +876,25 @@ class DownloadManager extends ChangeNotifier {
     _onlyWifi = false;
     _lastWifiOk = null;
     overrideDirectory = directory;
+    // 允许只在内存里预置任务（配合真实文件），用于验证读盘统计而不走网络。
+    _tasks.addAll(tasks);
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
       _prefs = prefs;
-      await prefs.remove(_prefsKey);
+      if (tasks.isEmpty) {
+        await prefs.remove(_prefsKey);
+      } else {
+        await prefs.setString(
+          _prefsKey,
+          jsonEncode({
+            'v': 2,
+            'wifiOnly': _onlyWifi,
+            'concurrency': _concurrency,
+            'tasks': [for (final task in _tasks) task.toJson()],
+          }),
+        );
+      }
     } on Object {
       // 未初始化插件时忽略。
     }

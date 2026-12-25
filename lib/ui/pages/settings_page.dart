@@ -1,4 +1,4 @@
-import 'dart:async' show Timer;
+﻿import 'dart:async' show Timer, unawaited;
 import 'dart:io' show Directory, Platform, Process;
 
 import 'package:file_selector/file_selector.dart'
@@ -36,6 +36,7 @@ import '../../services/background_images.dart';
 import '../../services/custom_fonts.dart';
 import '../../services/danmaku/danmaku_api.dart';
 import '../../services/data_locale.dart';
+import '../../services/download_manager.dart' show DownloadManager;
 import '../../services/ui_locale.dart';
 import '../../services/icon_packs.dart';
 import '../../services/image_cache_stats.dart';
@@ -214,6 +215,9 @@ class _SettingsPageState extends State<SettingsPage> {
     // Starting here (instead of opening it after the first build) keeps the
     // install row and the header title in the same frame.
     _sub = widget.initialSub;
+    // 根页「数据 → 缓存」行的占用是真读盘的数字：进设置时读一次，
+    // 不摆着「统计中」不动。
+    unawaited(_refreshCacheStats());
     // Prime the shared install status on Android so the plugin-list row shows
     // the real state as soon as Settings opens, even if the Node sub-page was
     // never visited this session (e.g. a runtime installed in an earlier one).
@@ -416,6 +420,37 @@ class _SettingsPageState extends State<SettingsPage> {
   ({int files, int bytes}) _preloadStats = (files: 0, bytes: 0);
   int _imageCacheBytes = 0;
   ({int files, int bytes}) _tmdbStats = (files: 0, bytes: 0);
+
+  /// 下载缓存的真实占用（读磁盘上的成品文件），根页「数据」组那条行显示它。
+  ({int files, int bytes}) _cacheStats = (files: 0, bytes: 0);
+  bool _cacheStatsLoading = true;
+
+  /// 缓存占用不能在 initState 里同步拿，用异步读盘后 setState。
+  Future<void> _refreshCacheStats() async {
+    final stats = await DownloadManager.instance.completedStats();
+    if (!mounted) return;
+    if (stats.files == _cacheStats.files &&
+        stats.bytes == _cacheStats.bytes &&
+        !_cacheStatsLoading) {
+      return;
+    }
+    setState(() {
+      _cacheStats = stats;
+      _cacheStatsLoading = false;
+    });
+  }
+
+  /// 根页「缓存」行用的体积文案。备份子页有同名方法但属于另一个 State，
+  /// 这里单独留一份，行上显示的数字才和真实文件一致。
+  static String _fmtCacheBytes(int bytes) {
+    if (bytes <= 0) return '0 B';
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    if (bytes < 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+  }
 
   /// Cache size is read from disk, not invented: entering 播放 refreshes it and
   /// clearing it refreshes again, so the row never claims "0 KB" with files
@@ -869,6 +904,20 @@ class _SettingsPageState extends State<SettingsPage> {
         const _GroupLabel('数据'),
         _Group(
           rows: [
+            _Row(
+              key: const ValueKey('settings-cache-row'),
+              icon: CupertinoIcons.tray_arrow_down_fill,
+              color: LcbColors.sysBlue,
+              title: '缓存',
+              subtitle: '下载缓存的任务与本地文件，点进去管理',
+              // 占用是真读盘的数字，没读到之前如实显示“统计中”。
+              value: _cacheStatsLoading
+                  ? '统计中'
+                  : (_cacheStats.files == 0
+                        ? '暂无缓存'
+                        : '${_cacheStats.files} 个文件 · ${_fmtCacheBytes(_cacheStats.bytes)}'),
+              onTap: () => LcbNavScope.openOf(context, LcbPage.cache),
+            ),
             _Row(
               icon: CupertinoIcons.archivebox_fill,
               color: LcbColors.sysGray,
