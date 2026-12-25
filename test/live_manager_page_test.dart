@@ -262,4 +262,88 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('直播分组筛选：分组芯片来自真实 group-title，点选后只剩该组频道', (tester) async {
+    await _pumpBrowser(tester);
+    // 两个真实分组：央视 / 卫视，外加一个「全部分组」。
+    expect(
+      find.byKey(const ValueKey('live-manager-group-all')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('live-manager-group-央视')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('live-manager-group-卫视')),
+      findsOneWidget,
+    );
+
+    // 点「央视」：只剩央视两个频道。
+    await tester.tap(find.byKey(const ValueKey('live-manager-group-央视')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('live-manager-channel-CCTV1')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('live-manager-channel-CCTV2')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('live-manager-channel-湖南卫视')),
+      findsNothing,
+    );
+
+    // 点「卫视」：换成卫视两个频道，央视消失。
+    await tester.tap(find.byKey(const ValueKey('live-manager-group-卫视')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('live-manager-channel-湖南卫视')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('live-manager-channel-CCTV1')),
+      findsNothing,
+    );
+
+    // 回「全部分组」：四个频道都在。
+    await tester.tap(find.byKey(const ValueKey('live-manager-group-all')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('live-manager-channel-CCTV1')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('live-manager-channel-湖南卫视')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('直播分组筛选与搜索叠加：组内搜不到时如实写没有匹配', (tester) async {
+    await _pumpBrowser(tester);
+    await tester.tap(find.byKey(const ValueKey('live-manager-group-卫视')));
+    await tester.pumpAndSettle();
+
+    // 卫视组里搜「湖南」→ 命中湖南卫视。
+    await tester.enterText(
+      find.byKey(const ValueKey('live-manager-search')),
+      '湖南',
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('live-manager-channel-湖南卫视')),
+      findsOneWidget,
+    );
+
+    // 卫视组里搜「CCTV1」→ 组内没有，写「没有匹配的频道」。
+    await tester.enterText(
+      find.byKey(const ValueKey('live-manager-search')),
+      'CCTV1',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('没有匹配的频道'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

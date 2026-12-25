@@ -34,6 +34,9 @@ class LiveChannelBrowserState extends State<LiveChannelBrowser> {
   /// 收藏的频道 id（就是频道的主播放地址，和 MediaItem.id 同源）。
   final Set<String> _favorites = <String>{};
   bool _onlyFavorites = false;
+
+  /// 选中的直播分组（null = 全部分组）。分组名来自列表自身的 group-title。
+  String? _group;
   static const _favoritesKey = 'flutter.arcaneLiveFavorites';
 
   @override
@@ -92,6 +95,11 @@ class LiveChannelBrowserState extends State<LiveChannelBrowser> {
           for (final section in result.sections)
             for (final item in section.items) item,
         ],
+        // section.title 就是 group-title / #genre# 的名字。
+        groups: {
+          for (final section in result.sections)
+            for (final item in section.items) item.id: section.title,
+        },
         error: result.error,
       );
     });
@@ -211,8 +219,69 @@ class LiveChannelBrowserState extends State<LiveChannelBrowser> {
             ],
           ),
         ),
+        // 真实分组筛选：分组名就是 M3U 的 group-title / TXT 的 #genre#。
+        // 分组只来自已加载的列表，不预设、不编造。
+        if (_allGroups(store).isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _groupChip('全部分组', null),
+                for (final name in _allGroups(store)) _groupChip(name, name),
+              ],
+            ),
+          ),
         for (final source in lives) _buildSource(store, source),
       ],
+    );
+  }
+
+  /// 所有直播源里出现过的分组名（去重、保持出现顺序）。
+  List<String> _allGroups(AppStore store) {
+    final seen = <String>{};
+    for (final source in store.sources) {
+      if (source.type != 'live') continue;
+      final groups = _states[source.id]?.groups;
+      if (groups == null) continue;
+      for (final name in groups.values) {
+        if (name.isNotEmpty) seen.add(name);
+      }
+    }
+    return seen.toList();
+  }
+
+  Widget _groupChip(String label, String? value) {
+    final selected = _group == value;
+    final dark = LcbColors.isDark;
+    return InkWell(
+      key: ValueKey('live-manager-group-${value ?? 'all'}'),
+      borderRadius: BorderRadius.circular(14),
+      onTap: () => setState(() => _group = value),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected
+              ? (dark ? const Color(0x33FFFFFF) : const Color(0xFFE4EAF3))
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: selected
+                ? (dark ? const Color(0x66FFFFFF) : const Color(0xFF3E5F8C))
+                : (dark ? const Color(0x22FFFFFF) : const Color(0xFFDCE4EF)),
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+            color: LcbColors.text,
+          ),
+        ),
+      ),
     );
   }
 
@@ -261,7 +330,8 @@ class LiveChannelBrowserState extends State<LiveChannelBrowser> {
     final channels = [
       for (final channel in state.channels)
         if ((needle.isEmpty || channel.title.contains(needle)) &&
-            (!_onlyFavorites || _favorites.contains(channel.id)))
+            (!_onlyFavorites || _favorites.contains(channel.id)) &&
+            (_group == null || state.groups[channel.id] == _group))
           channel,
     ];
     if (channels.isEmpty) {
@@ -272,7 +342,9 @@ class LiveChannelBrowserState extends State<LiveChannelBrowser> {
             name: source.name,
             trailing: needle.isNotEmpty
                 ? '没有匹配的频道'
-                : (_onlyFavorites ? '没有收藏的频道' : '没有频道'),
+                : (_group != null
+                      ? '这个分组下没有频道'
+                      : (_onlyFavorites ? '没有收藏的频道' : '没有频道')),
             onReload: () => unawaited(_load(store, source)),
           ),
           const SizedBox(height: 8),
@@ -314,10 +386,16 @@ class _LiveState {
     required this.loading,
     required this.channels,
     this.error,
+    this.groups = const {},
   });
 
   final bool loading;
   final List<MediaItem> channels;
+
+  /// 频道 id → 分组名。M3U 的 group-title / TXT 的 #genre# 是真实分组，
+  /// 之前摊平成一条列表就把它丢了；这里留一份给分组筛选用。
+  final Map<String, String> groups;
+
   final String? error;
 }
 
