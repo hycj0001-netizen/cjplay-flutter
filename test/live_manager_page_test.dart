@@ -104,7 +104,8 @@ void main() {
       find.byKey(const ValueKey('live-manager-channel-CCTV1')),
       findsNothing,
     );
-    expect(find.text('1 个频道'), findsOneWidget);
+    // 收窄后计数改成「显示 X / 共 Y」，不再只报一个数字。
+    expect(find.text('显示 1 / 共 4'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('live-manager-search-clear')));
     await tester.pumpAndSettle();
@@ -344,6 +345,33 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('没有匹配的频道'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('频道超过 120 个时不静默截断：写明还剩多少没显示', (tester) async {
+    // 150 个频道，全在同一个「央视」分组里。
+    final m3u = StringBuffer('#EXTM3U\n');
+    for (var i = 1; i <= 150; i++) {
+      m3u.write('#EXTINF:-1 group-title="央视",频道$i\n');
+      m3u.write('http://example.test/c$i.m3u8\n');
+    }
+    await _pumpBrowser(
+      tester,
+      fetch: (url) async => (
+        text: m3u.toString(),
+        latencyMs: 1,
+        error: null,
+      ),
+    );
+
+    // 计数写「显示 120 / 共 150」，而不是只报 150 让人以为全画出来了。
+    expect(find.text('显示 120 / 共 150'), findsOneWidget);
+    // 剩余数量如实写出来。
+    expect(
+      find.byKey(const ValueKey('live-manager-truncated-live-src')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('还有 30 个频道未显示'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

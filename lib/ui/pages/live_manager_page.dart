@@ -356,16 +356,16 @@ class LiveChannelBrowserState extends State<LiveChannelBrowser> {
       children: [
         _LiveHeaderRow(
           name: source.name,
-          trailing: '${
-            needle.isEmpty ? state.channels.length : channels.length
-          } 个频道',
+          // 计数写「显示 X / 共 Y」：分组或搜索把列表收窄时，只报一个数字会
+          // 让人以为整个源就这么多频道。
+          trailing: _countLabel(state.channels.length, channels.length),
           onReload: () => unawaited(_load(store, source)),
         ),
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
-            for (final channel in channels.take(120))
+            for (final channel in channels.take(_maxRenderedChannels))
               _LiveChannelChip(
                 item: channel,
                 favorite: _favorites.contains(channel.id),
@@ -375,9 +375,40 @@ class LiveChannelBrowserState extends State<LiveChannelBrowser> {
               ),
           ],
         ),
+        if (channels.length > _maxRenderedChannels)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              // 不静默丢频道：超出上限时明确说还有多少没画出来。
+              '还有 ${channels.length - _maxRenderedChannels} 个频道未显示，'
+              '用搜索或分组缩小范围',
+              key: ValueKey('live-manager-truncated-${source.id}'),
+              style: TextStyle(
+                fontSize: 12,
+                color: LcbColors.textSecondary,
+              ),
+            ),
+          ),
         const SizedBox(height: 18),
       ],
     );
+  }
+
+  /// 一次最多画这么多个频道胶囊。真实直播源常有几千个频道，全画会把页面
+  /// 卡住；超出的部分用搜索/分组收窄，并在下方如实写出剩余数量。
+  static const _maxRenderedChannels = 120;
+
+  /// 标题右侧计数。
+  ///
+  /// 三种情况分开写，避免「说的数字」和「画出来的」不一致：
+  /// - 全部画出来了：`N 个频道`；
+  /// - 被搜索/分组收窄：`显示 X / 共 Y`；
+  /// - 通过筛选但超出渲染上限：`显示 120 / 共 Y`（下面还会写剩余数量）。
+  static String _countLabel(int total, int shown) {
+    final rendered =
+        shown > _maxRenderedChannels ? _maxRenderedChannels : shown;
+    if (rendered == total) return '$total 个频道';
+    return '显示 $rendered / 共 $total';
   }
 }
 
